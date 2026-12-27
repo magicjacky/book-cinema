@@ -1,0 +1,16 @@
+{
+  "display_name": "一本书变电影感骨骼动画",
+  "display_name_en": "BookCinema · Turn Any Book into Articulated Animated Films",
+  "description_zh": "给一个书名、读书笔记或电子书 PDF/TXT，0 AI 视频积分、0 npm 依赖，自动按题材匹配 4 套差异化艺术宇宙（青绿宋画国风 / 暗黑科幻 3D 透视 / 星海童话绘本 / Vox 瑞士职场刚体物理），调用内置多关节 2-Bone IK 骨骼与电影特效引擎（闪电、飞瀑、冲击波、炫光、香烟），自动完成短句脚本、Edge-TTS 播客配音、自动闪避配乐与全片 WebFont 防闪烁 1080p MP4 直出。",
+  "description_en": "Turn any book title, reading notes, or PDF/TXT into a 1080p articulated skeletal animated short film with 0 AI video credits and 0 npm installs. Automatically routes across 4 distinct visual universes (Song-Dynasty Blue-Green Guofeng, Dark Sci-Fi 3D Perspective, Starry Storybook, and Vox Swiss Editorial Rigid-Body Physics) with built-in 2-Bone IK character/animal rigs, cinema VFX, Edge-TTS narration with ducked instrumental BGM, and flicker-free font-locked MP4 rendering.",
+  "examples_zh": [
+    "用「一本书变电影感骨骼动画」技能，把《苏东坡传》做成一支 40 秒 16:9 青绿宋画多关节骨骼动画，展示少年高中、乌台诗案雨夜贬谪到赤壁破晓「一蓑烟雨任平生」的全程剧情并直接输出 1080p MP4",
+    "用「一本书变电影感骨骼动画」技能，把我文件夹里的《原子习惯》读书笔记做成 45 秒暗黑科幻 3D 透视骨骼动画，用跑步/读书/破冰和 37.78 倍复利阶梯讲透微习惯系统",
+    "用「一本书变电影感骨骼动画」技能，把《金字塔原理》做成 35 秒 9:16 竖屏 Vox 瑞士编辑部动画，用废话便利贴刚体坍塌和员工向看表老板汇报反转讲清结论先行"
+  ],
+  "examples_en": [
+    "Use BookCinema to turn The Gay Genius (Su Dongpo) into a 40s 16:9 Song-Dynasty blue-green articulated animated short film with custom calligraphy scrolls, rainstorm gallop, and golden dawn finale in 1080p MP4",
+    "Use BookCinema to convert my Atomic Habits reading notes into a 45s dark sci-fi articulated animated film featuring habit chambers, 0°C ice breakthrough, and a 37.78x compound staircase",
+    "Use BookCinema to transform The Pyramid Principle into a 35s 9:16 Vox Swiss-grid editorial animation with 2D rigid-body sticky-note collapse and a presenter-vs-boss workplace turnaround"
+  ]
+}

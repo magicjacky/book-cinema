@@ -1,0 +1,6 @@
+*.zip
+__pycache__/
+*.pyc
+.audio_tmp/
+.chrome_tmp_*/
+.DS_Store

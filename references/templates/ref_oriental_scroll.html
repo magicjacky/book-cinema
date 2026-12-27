@@ -1,0 +1,1388 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BookCinema V4.5 · 01 长安的荔枝（青绿宋画 × Kurzgesagt 纯代码多关节骨骼动画）</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5/900.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ma-shan-zheng@5/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5/700.css">
+<style>html,body{margin:0;background:#0d1a21;overflow:hidden}</style>
+<script src="../engine/kurz_rig.js"></script>
+<script src="../engine/vfx_kit.js"></script>
+<script src="../engine/tang_rig.js"></script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(async () => {
+  try {
+    const tlRes = await fetch('/自研四风格标杆/audio/01-litchi/timeline.json');
+    const tl = await tlRes.json();
+    const W = 1920, H = 1080;
+    const S = tl.scene_starts;
+    const L = Object.fromEntries(tl.lines.map((x) => [x.id, x]));
+
+    const canvas = document.getElementById('stage');
+    canvas.width = W; canvas.height = H;
+    if (!location.search.includes('render=1')) {
+      canvas.style.maxWidth = '100vw'; canvas.style.maxHeight = '100vh';
+      canvas.style.display = 'block'; canvas.style.margin = '0 auto';
+    }
+    const ctx = canvas.getContext('2d');
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+
+    const R = KurzRig;
+    const T = TangRig;
+    const V = VfxKit;
+    const { clamp, lerp, seg, easeOut, easeIO, easeBack, makeRng } = R;
+    const grainCanvas = R.createGrainCanvas(256, 256);
+    const grainPat = ctx.createPattern(grainCanvas, 'repeat');
+
+    window.__GL_RENDERER = 'KurzRig v2.0 + TangRig v2.5 + VfxKit v1.0 (V5 Cinema VFX Guofeng Animation)';
+    window.__COVER_TIME = 30.8;
+
+    const CALLI = '"Ma Shan Zheng", "Noto Serif SC", serif';
+    const SERIF = '"Noto Serif SC", serif';
+    const SANS = '"Noto Sans SC", sans-serif';
+    const MONO = '"Space Grotesk", "Noto Sans SC", sans-serif';
+
+    // 确定性随机素材：晨雾金粒、雨丝、落叶火星、山峦轮廓、古树、驿站烽火台
+    const rng = makeRng(755); // 天宝十四载 755年
+    const motes = Array.from({ length: 48 }, () => ({
+      x: rng() * W, y: rng() * H, r: 2 + rng() * 5,
+      vx: 14 + rng() * 24, vy: -8 - rng() * 18, ph: rng() * 6.28,
+    }));
+    const raindrops = Array.from({ length: 165 }, () => ({
+      x: rng() * (W + 400), y: rng() * H, len: 28 + rng() * 44, spd: 1180 + rng() * 480, w: 1.2 + rng() * 1.4,
+    }));
+    const embers = Array.from({ length: 70 }, () => ({
+      x: rng() * W, y: H * 0.25 + rng() * H * 0.75,
+      r: 2.2 + rng() * 5.2, vx: 38 + rng() * 75, vy: -22 - rng() * 55,
+      ph: rng() * 6.28, isLeaf: rng() > 0.45,
+    }));
+    const dustSpecs = Array.from({ length: 34 }, () => ({
+      x: rng() * W, y: rng() * H * 0.85, r: 1.8 + rng() * 4.5, ph: rng() * 6.28,
+    }));
+
+    // ============ 通用青绿国风精修背景与道具绘制器 ============
+
+    // 宋画青绿重彩层叠山峦（支持视差滚动 scrollX 与昼夜换色 + 鎏金山脊线！）
+    function drawSongMountainLayer(baseY, amp, freq, phase, scrollX, topCol, botCol, ridgeCol, mistCol) {
+      ctx.save();
+      const g = ctx.createLinearGradient(0, baseY - amp * 1.2, 0, H);
+      g.addColorStop(0, topCol);
+      g.addColorStop(0.55, botCol);
+      g.addColorStop(1, mistCol);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(-20, H + 20);
+      const pts = [];
+      for (let x = -20; x <= W + 40; x += 24) {
+        const wx = (x + scrollX) * freq + phase;
+        const h =
+          Math.sin(wx) * amp * 0.52 +
+          Math.sin(wx * 2.17 + 1.3) * amp * 0.28 +
+          Math.cos(wx * 3.83 + 0.4) * amp * 0.14 +
+          Math.sin(wx * 0.53 + 2.2) * amp * 0.26;
+        const y = baseY - Math.abs(h) * 0.65 - h * 0.42;
+        pts.push([x, y]);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W + 40, H + 20);
+      ctx.closePath();
+      ctx.fill();
+
+      // 千里江山图自然向阳山体皴面（只给受光山坡上淡金石青斜坡受光面，绝无机械重复三角！）
+      if (ridgeCol) {
+        ctx.save();
+        ctx.clip();
+        const facCol = ridgeCol.replace(/[\d.]+\)$/, '0.13)');
+        ctx.fillStyle = facCol;
+        for (let i = 2; i < pts.length - 3; i += 4) {
+          const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 2];
+          if (y2 > y0 + 4) {
+            const w = 75 + Math.abs(Math.sin(i * 1.9 + phase)) * 95;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x1 + w, y1 + 190);
+            ctx.lineTo(x1 - w * 0.25, y1 + 205);
+            ctx.closePath(); ctx.fill();
+          }
+        }
+        ctx.restore();
+
+        ctx.strokeStyle = ridgeCol;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+        ctx.stroke();
+      }
+
+      // 山脚飘浮素绢烟岚柔雾层（增强层次纵深！）
+      const mg = ctx.createLinearGradient(0, baseY - 25, 0, baseY + 180);
+      mg.addColorStop(0, 'rgba(245, 238, 220, 0)');
+      mg.addColorStop(0.45, mistCol);
+      mg.addColorStop(1, 'rgba(245, 238, 220, 0)');
+      ctx.fillStyle = mg;
+      ctx.fillRect(0, baseY - 25, W, 205);
+      ctx.restore();
+    }
+
+    // 国风祥云卷云带（Kurzgesagt 柔和体积云 + 宋画云头卷尾！）
+    function drawSilkCloud(x, y, sc, colTop, colBot, alpha = 0.85) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sc, sc);
+      ctx.globalAlpha = alpha;
+      const cg = ctx.createLinearGradient(0, -34, 0, 26);
+      cg.addColorStop(0, colTop); cg.addColorStop(1, colBot);
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.moveTo(-145, 16);
+      ctx.quadraticCurveTo(-110, -14, -68, -6);
+      ctx.arc(-32, -8, 28, Math.PI, 0);
+      ctx.arc(14, -14, 36, Math.PI, 0);
+      ctx.arc(64, -6, 26, Math.PI, 0);
+      ctx.quadraticCurveTo(118, -10, 152, 16);
+      ctx.quadraticCurveTo(0, 26, -145, 16);
+      ctx.closePath();
+      ctx.fill();
+      // 云边淡金丝描边
+      ctx.strokeStyle = 'rgba(255, 240, 198, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 展翅优雅飞翔的东方白鹤（真正双翼扇动 + 丹顶长颈！）
+    function drawCrane(x, y, sc, t, ph = 0, dir = 1) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sc * dir, sc);
+      const flap = Math.sin(t * 5.2 + ph);
+      const wingY = flap * 24;
+      // 远侧翼
+      ctx.fillStyle = '#dce8ec';
+      ctx.beginPath();
+      ctx.moveTo(-4, -2);
+      ctx.quadraticCurveTo(8, -22 + wingY * 0.7, 28, -28 + wingY);
+      ctx.quadraticCurveTo(14, -6 + wingY * 0.3, 6, 2);
+      ctx.closePath(); ctx.fill();
+      // 鹤身与舒展长颈
+      ctx.fillStyle = '#fffdf8';
+      ctx.beginPath(); ctx.ellipse(0, 0, 18, 6.5, -0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fffdf8'; ctx.lineWidth = 4.2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(14, -2); ctx.quadraticCurveTo(28, -8, 36, -5); ctx.stroke();
+      // 细长黑腿向后平伸
+      ctx.strokeStyle = '#242c38'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-14, 2); ctx.lineTo(-34, 6); ctx.stroke();
+      // 丹顶与尖喙
+      ctx.fillStyle = '#d92d26'; ctx.beginPath(); ctx.arc(36, -6.5, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#e0a943'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(38, -5); ctx.lineTo(46, -3); ctx.stroke();
+      // 近侧主羽翼（末端墨黑羽尖！）
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(-8, 1);
+      ctx.quadraticCurveTo(-18, -18 - wingY * 0.8, -32, -26 - wingY * 1.1);
+      ctx.quadraticCurveTo(-6, -12 - wingY * 0.3, 10, 2);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#1b222e';
+      ctx.beginPath(); ctx.arc(-28, -22 - wingY * 1.0, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // 浮空微光尘粒/花瓣
+    function drawAmbientMotes(t, col = 'rgba(255, 232, 168, 0.55)') {
+      ctx.save();
+      motes.forEach((m) => {
+        const mx = (m.x + t * m.vx) % (W + 40) - 20;
+        const my = ((m.y + t * m.vy) % (H + 40) + H + 40) % (H + 40) - 20;
+        const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2.3 + m.ph));
+        ctx.fillStyle = col;
+        ctx.globalAlpha = a;
+        ctx.beginPath(); ctx.arc(mx, my, m.r, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // 精致朱砂寿山石方印（支持弹性落印与震荡光环！）
+    function drawVermilionSeal(x, y, size, lines, stampP, t) {
+      if (stampP <= 0.01) return;
+      ctx.save();
+      const s = lerp(2.1, 1.0, easeOut(Math.min(1, stampP * 1.6)));
+      ctx.translate(x, y);
+      ctx.scale(s, s);
+      ctx.globalAlpha = clamp(stampP * 2.4);
+
+      // 落印刹那墨红冲击圈
+      if (stampP > 0.35 && stampP < 0.95) {
+        const rp = (stampP - 0.35) / 0.6;
+        ctx.strokeStyle = `rgba(218, 42, 34, ${(1 - rp) * 0.65})`;
+        ctx.lineWidth = 4 * (1 - rp) + 1;
+        ctx.beginPath(); ctx.roundRect(-size / 2 - rp * 26, -size / 2 - rp * 26, size + rp * 52, size + rp * 52, 10); ctx.stroke();
+      }
+
+      const sg = ctx.createLinearGradient(-size / 2, -size / 2, size / 2, size / 2);
+      sg.addColorStop(0, '#d92f26'); sg.addColorStop(1, '#a61c16');
+      ctx.fillStyle = sg;
+      ctx.shadowColor = 'rgba(130, 18, 12, 0.55)'; ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.roundRect(-size / 2, -size / 2, size, size, 8); ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // 内细白线框与印文
+      ctx.strokeStyle = 'rgba(255, 240, 224, 0.86)'; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.roundRect(-size / 2 + 6, -size / 2 + 6, size - 12, size - 12, 4); ctx.stroke();
+
+      ctx.fillStyle = '#fff5e8';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `700 ${Math.round(size * 0.35)}px ${SERIF}`;
+      // 两列竖排四字印
+      ctx.fillText(lines[0], size * 0.19, -size * 0.19);
+      ctx.fillText(lines[1], size * 0.19, size * 0.21);
+      ctx.fillText(lines[2], -size * 0.19, -size * 0.19);
+      ctx.fillText(lines[3], -size * 0.19, size * 0.21);
+      ctx.restore();
+    }
+
+    // ============ ACT 0 (0.0 - 12.423s): 岭南青绿仙山 · 鲜荔枝三日腐败 · 长安十一日敕书 ============
+    function drawAct0(t) {
+      // 1. 宋画暖金-苍青渐层晨空
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#143844');
+      sky.addColorStop(0.32, '#28646e');
+      sky.addColorStop(0.68, '#7ab09c');
+      sky.addColorStop(1, '#f2dfb8');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+      // 晨曦暖日 + 斜射丁达尔体积光束
+      const sunX = 410, sunY = 230;
+      const sunG = ctx.createRadialGradient(sunX, sunY, 15, sunX, sunY, 420);
+      sunG.addColorStop(0, 'rgba(255, 248, 222, 0.96)');
+      sunG.addColorStop(0.24, 'rgba(255, 224, 152, 0.65)');
+      sunG.addColorStop(0.6, 'rgba(245, 198, 128, 0.20)');
+      sunG.addColorStop(1, 'rgba(245, 198, 128, 0)');
+      ctx.fillStyle = sunG; ctx.beginPath(); ctx.arc(sunX, sunY, 420, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff6dc'; ctx.beginPath(); ctx.arc(sunX, sunY, 64, 0, Math.PI * 2); ctx.fill();
+
+      R.drawGodRays(ctx, sunX, sunY, 7, 1420, 1.05, 0.52, 'rgba(255, 240, 196, 0.16)', t);
+      V.drawLensFlare(ctx, sunX, sunY, W * 0.5, H * 0.5, '255, 224, 152', 0.65);
+
+      // 2. 四层千里江山图式石青石绿重峦叠嶂 + 银练飞瀑！
+      const drift = t * 14;
+      drawSongMountainLayer(680, 210, 0.0022, 0.4, drift * 0.25, '#2b6175', '#1d4454', 'rgba(176, 226, 218, 0.45)', 'rgba(232, 226, 204, 0.42)');
+      V.drawWaterfall(ctx, 795 - drift * 0.25, 625, 16, 175, t, 0.72);
+      drawSilkCloud(290 + t * 9, 430, 1.35, '#fff9ea', '#d6e3d8', 0.65);
+      drawSilkCloud(1490 - t * 7, 310, 1.2, '#fff9ea', '#c8dbd4', 0.58);
+
+      // 4 只优雅展翅白鹤掠过青绿山谷！
+      drawCrane(520 + t * 44, 340 + Math.sin(t * 1.4) * 14, 0.85, t, 0.0, 1);
+      drawCrane(625 + t * 38, 385 + Math.sin(t * 1.4 + 1.2) * 12, 0.68, t, 1.4, 1);
+      drawCrane(450 + t * 35, 398 + Math.sin(t * 1.4 + 2.4) * 10, 0.56, t, 2.7, 1);
+
+      drawSongMountainLayer(790, 240, 0.0029, 2.1, drift * 0.55, '#226d61', '#144442', 'rgba(244, 210, 132, 0.62)', 'rgba(242, 228, 194, 0.52)');
+      V.drawWaterfall(ctx, 1630 - drift * 0.55, 725, 22, 195, t + 1.1, 0.68);
+      drawSongMountainLayer(935, 195, 0.0038, 4.3, drift * 0.9, '#195449', '#0e302e', 'rgba(232, 188, 102, 0.55)', 'rgba(20, 48, 46, 0.15)');
+
+      // 远山岭南凉亭剪影点缀
+      ctx.save();
+      ctx.translate(930 - drift * 0.55, 675);
+      ctx.fillStyle = '#153b3a';
+      ctx.fillRect(-14, -22, 28, 22);
+      ctx.beginPath(); ctx.moveTo(-28, -20); ctx.quadraticCurveTo(0, -44, 28, -20); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-20, -34); ctx.quadraticCurveTo(0, -52, 20, -34); ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      // 3. 右侧主视觉：精细岭南鲜荔枝枝簇（4.32s→7.42s 随台词实时氧化腐败变枯！）
+      const decayP = easeIO(seg(t, L.l02.start + 0.1, L.l02.end - 0.1));
+      const branchIn = easeOut(seg(t, 0.0, 1.3));
+      const bx = lerp(1640, 1345, branchIn);
+      const by = lerp(320, 385, branchIn);
+      T.drawLitchiBranch(ctx, bx, by, 1.42, t, decayP);
+      // 荔枝三日变色变香期间，丝丝缕缕绯红/琥珀果香逸散雾特效！
+      if (decayP > 0.05 && decayP < 0.95) {
+        const scentA = Math.sin(decayP * Math.PI) * 0.46;
+        V.drawIncenseSmoke(ctx, bx - 35, by + 25, t * 1.2, 210, '255, 168, 148', scentA, 2);
+        V.drawIncenseSmoke(ctx, bx + 85, by + 10, t * 1.1 + 1.4, 185, '255, 206, 142', scentA * 0.85, 2);
+      }
+      // 鲜果清晨晶莹星芒高光
+      if (decayP < 0.45) {
+        const spA = (1 - decayP / 0.45);
+        V.drawSparkleStar(ctx, bx - 48, by + 18, 15 * spA * (0.6 + 0.4 * Math.sin(t * 4.2)), 'rgba(255, 248, 225, 0.9)', t);
+        V.drawSparkleStar(ctx, bx + 115, by - 14, 12 * spA * (0.6 + 0.4 * Math.cos(t * 3.8)), 'rgba(255, 248, 225, 0.85)', -t);
+      }
+
+      // 荔枝枝下三枚顺序点亮的青铜朱砂时间牌（一日色变 · 二日香变 · 三日味变）
+      const tags = [
+        { t0: 4.45, title: '一日', sub: '色变', cA: '#e0362f', cB: '#8c1614' },
+        { t0: 5.45, title: '二日', sub: '香变', cA: '#cf6b24', cB: '#7a350e' },
+        { t0: 6.45, title: '三日', sub: '味变', cA: '#6b4932', cB: '#382215' },
+      ];
+      tags.forEach((tg, i) => {
+        const p = easeBack(seg(t, tg.t0, tg.t0 + 0.55));
+        if (p <= 0.01) return;
+        const tx = 1095 + i * 195;
+        const ty = 740 + (1 - p) * 28;
+        ctx.save();
+        ctx.globalAlpha = clamp(p);
+        ctx.translate(tx, ty);
+        const bg = ctx.createLinearGradient(0, -44, 0, 44);
+        bg.addColorStop(0, tg.cA); bg.addColorStop(1, tg.cB);
+        ctx.fillStyle = bg;
+        ctx.shadowColor = 'rgba(0,0,0,0.42)'; ctx.shadowBlur = 16;
+        ctx.beginPath(); ctx.roundRect(-78, -42, 156, 84, 14); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255, 224, 158, 0.65)'; ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#fff6df'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = `900 32px ${SERIF}`; ctx.fillText(tg.title, 0, -13);
+        ctx.fillStyle = 'rgba(255, 232, 188, 0.92)';
+        ctx.font = `600 22px ${SANS}`; ctx.fillText(tg.sub, 0, 20);
+        ctx.restore();
+      });
+
+      // 4A. 左侧竖排宋画宣纸题签（0.0 - 7.8s 展示书名，圣旨展开时平滑退场）
+      const titleIn = easeOut(seg(t, 0.25, 1.35));
+      const decreeIn = easeIO(seg(t, L.l03.start - 0.15, L.l03.start + 0.95));
+      const titleAlpha = titleIn * (1 - clamp(decreeIn * 1.4));
+      if (titleAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = titleAlpha;
+        const cardX = 215, cardY = 138;
+        // 素绢深青底书签牌
+        const cg = ctx.createLinearGradient(cardX, cardY, cardX + 260, cardY + 620);
+        cg.addColorStop(0, 'rgba(13, 34, 42, 0.86)'); cg.addColorStop(1, 'rgba(19, 52, 56, 0.78)');
+        ctx.fillStyle = cg;
+        ctx.shadowColor = 'rgba(4, 16, 20, 0.55)'; ctx.shadowBlur = 28;
+        ctx.beginPath(); ctx.roundRect(cardX, cardY, 240, 620, 14); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(240, 204, 124, 0.75)'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.roundRect(cardX + 10, cardY + 10, 220, 600, 8); ctx.stroke();
+
+        // 竖排书法主书名「长安的荔枝」
+        ctx.fillStyle = '#fff5dc';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = `400 84px ${CALLI}`;
+        const titleChars = ['长', '安', '的', '荔', '枝'];
+        titleChars.forEach((ch, idx) => {
+          ctx.fillText(ch, cardX + 148, cardY + 115 + idx * 96);
+        });
+        // 左侧作者小楷与朱红小印
+        ctx.fillStyle = '#f0cc84';
+        ctx.font = `700 28px ${SERIF}`;
+        ['马', '伯', '庸', '著'].forEach((ch, idx) => {
+          ctx.fillText(ch, cardX + 66, cardY + 210 + idx * 44);
+        });
+        drawVermilionSeal(cardX + 66, cardY + 465, 58, ['岭', '南', '鲜', '贡'], easeOut(seg(t, 0.9, 1.5)), t);
+        ctx.restore();
+      }
+
+      // 4B. 7.84s 展开明黄绢帛御旨卷轴（十一日 · 五千里 · 鲜荔枝进长安！印章与正文彻底分离零撞字！）
+      if (decreeIn > 0.01) {
+        ctx.save();
+        const cx = 505, cy = 470;
+        const fullW = 760;
+        const curW = lerp(44, fullW, decreeIn);
+        ctx.translate(cx, cy);
+
+        const dg = ctx.createLinearGradient(-curW / 2, -165, curW / 2, 165);
+        dg.addColorStop(0, '#f5d47a'); dg.addColorStop(0.5, '#ffebae'); dg.addColorStop(1, '#e6be60');
+        ctx.fillStyle = dg;
+        ctx.shadowColor = 'rgba(10, 18, 22, 0.55)'; ctx.shadowBlur = 32;
+        ctx.fillRect(-curW / 2, -155, curW, 310);
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = '#a8221b';
+        ctx.fillRect(-curW / 2, -155, curW, 18);
+        ctx.fillRect(-curW / 2, 137, curW, 18);
+        ctx.strokeStyle = '#c48623'; ctx.lineWidth = 2.5;
+        ctx.strokeRect(-curW / 2 + 12, -126, Math.max(0, curW - 24), 252);
+
+        ctx.save();
+        ctx.beginPath(); ctx.rect(-curW / 2 + 16, -135, Math.max(0, curW - 32), 270); ctx.clip();
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#9e1c16';
+        ctx.font = `900 30px ${SERIF}`;
+        ctx.fillText('— 天宝十四载 · 圣人急敕 —', -48, -82);
+
+        ctx.fillStyle = '#24140c';
+        ctx.font = `900 60px ${SERIF}`;
+        ctx.fillText('十一日 · 五千里', -48, -8);
+
+        ctx.fillStyle = '#8c2818';
+        ctx.font = `700 29px ${SANS}`;
+        ctx.fillText('自岭南运鲜荔枝入长安，误期者斩', -48, 74);
+
+        // 玉玺稳稳落印在右侧独立留白区，距正文 50px 零重叠 + 落印朱砂金光冲击波！
+        const sealP = seg(t, L.l03.start + 1.35, L.l03.start + 2.25);
+        drawVermilionSeal(282, 8, 86, ['御', '赐', '急', '敕'], sealP, t);
+        V.drawShockwaveBurst(ctx, 282, 8, seg(t, L.l03.start + 1.55, L.l03.start + 2.55), '255, 108, 72', '255, 224, 128', 14, 118);
+        ctx.restore();
+
+        [-curW / 2, curW / 2].forEach((rx) => {
+          const rg = ctx.createLinearGradient(rx - 14, 0, rx + 14, 0);
+          rg.addColorStop(0, '#451a12'); rg.addColorStop(0.5, '#8a3c24'); rg.addColorStop(1, '#2e0f0a');
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.roundRect(rx - 14, -182, 28, 364, 8); ctx.fill();
+          ctx.fillStyle = '#ffd56e';
+          ctx.fillRect(rx - 16, -186, 32, 16); ctx.fillRect(rx - 16, 170, 32, 16);
+        });
+        ctx.restore();
+      }
+
+      drawAmbientMotes(t, 'rgba(255, 240, 188, 0.65)');
+    }
+
+    // ============ ACT 1 (12.423 - 26.81s): 唐代书房 · 醉接死差 → 挑灯算账 → 双层竹瓮填冰 ============
+    function drawAct1(t) {
+      // 镜头平滑从书桌(0)横移到右侧填冰工坊(1)！
+      const labPan = easeIO(seg(t, L.l06.start - 0.35, L.l06.start + 0.85));
+      const panX = lerp(0, -1920, labPan);
+
+      // 暖琥珀深木唐代内室背景
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#18141a'); bg.addColorStop(0.45, '#2b1e1c'); bg.addColorStop(1, '#140e0e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      ctx.translate(panX, 0);
+
+      // ---------- 左室 (x: 0..1920)：唐代书房 · 醉接荔枝使 & 挑灯拨算盘算账 ----------
+      // 木格墙板与朱红立柱
+      ctx.fillStyle = '#241816';
+      for (let wx = 80; wx < 1880; wx += 220) {
+        ctx.fillRect(wx, 0, 18, 760);
+      }
+      ctx.fillStyle = '#38221c';
+      ctx.fillRect(0, 0, 1920, 68);
+
+      // 左侧月光圆形花格窗 + 窗外摇曳青竹剪影！
+      const winX = 330, winY = 340, winR = 178;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(winX, winY, winR, 0, Math.PI * 2); ctx.clip();
+      const mg = ctx.createRadialGradient(winX + 45, winY - 55, 10, winX, winY, winR * 1.4);
+      mg.addColorStop(0, '#d2ecfa'); mg.addColorStop(0.32, '#4a7a96'); mg.addColorStop(1, '#122638');
+      ctx.fillStyle = mg; ctx.fillRect(winX - winR, winY - winR, winR * 2, winR * 2);
+      // 皎洁明月
+      ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(winX + 52, winY - 58, 42, 0, Math.PI * 2); ctx.fill();
+      // 随风轻摆竹叶剪影
+      ctx.strokeStyle = '#0e202b'; ctx.lineWidth = 7;
+      const bSway = Math.sin(t * 1.9) * 14;
+      ctx.beginPath(); ctx.moveTo(winX - 80, winY + 190); ctx.quadraticCurveTo(winX - 45 + bSway, winY, winX - 10 + bSway * 1.5, winY - 140); ctx.stroke();
+      [[-32, 20, -0.5], [-20, -35, 0.4], [-55, -15, -2.5], [-15, -80, -0.3]].forEach(([bx, by, rot]) => {
+        ctx.save(); ctx.translate(winX + bx + bSway, winY + by); ctx.rotate(rot + bSway * 0.01);
+        ctx.fillStyle = '#0e202b'; ctx.beginPath(); ctx.ellipse(26, 0, 32, 8, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      });
+      // 菱形木格窗棂
+      ctx.strokeStyle = '#382219'; ctx.lineWidth = 8;
+      for (let gx = -180; gx <= 180; gx += 72) {
+        ctx.beginPath(); ctx.moveTo(winX + gx, winY - winR); ctx.lineTo(winX + gx, winY + winR); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(winX - winR, winY + gx); ctx.lineTo(winX + winR, winY + gx); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#5c3826'; ctx.lineWidth = 14;
+      ctx.beginPath(); ctx.arc(winX, winY, winR, 0, Math.PI * 2); ctx.stroke();
+
+      // 斜射入书房的清冷月光体积光束（与右侧暖橙油灯形成绝美冷暖光影对撞！）
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const mbG = ctx.createLinearGradient(winX, winY - 40, winX + 360, 760);
+      mbG.addColorStop(0, 'rgba(154, 212, 248, 0.22)');
+      mbG.addColorStop(0.55, 'rgba(130, 192, 235, 0.08)');
+      mbG.addColorStop(1, 'rgba(130, 192, 235, 0)');
+      ctx.fillStyle = mbG;
+      ctx.beginPath();
+      ctx.moveTo(winX - 80, winY + 115); ctx.lineTo(winX + 125, winY - 85);
+      ctx.lineTo(winX + 520, 760); ctx.lineTo(winX + 120, 760);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      // 后景精致唐代雕花屏风隔扇暗纹（极大丰富书房空间层次！）
+      ctx.save();
+      ctx.strokeStyle = 'rgba(115, 72, 48, 0.28)'; ctx.lineWidth = 2.5;
+      for (let px = 610; px <= 1220; px += 152) {
+        ctx.strokeRect(px, 125, 134, 610);
+        ctx.strokeRect(px + 14, 145, 106, 260);
+      }
+      ctx.restore();
+
+      // 右后壁《岭南驿道舆图》大挂轴（靠右独立悬挂，与算账牌绝不重叠！）
+      ctx.save();
+      ctx.translate(1605, 395);
+      ctx.scale(0.86, 0.86);
+      ctx.fillStyle = '#dfd0ad';
+      ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 24;
+      ctx.fillRect(-210, -245, 420, 490);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#755432'; ctx.lineWidth = 3;
+      ctx.strokeRect(-194, -225, 388, 450);
+      ctx.strokeStyle = 'rgba(68, 92, 84, 0.55)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(-165, 110); ctx.quadraticCurveTo(-90, -10, -20, 75); ctx.quadraticCurveTo(60, -60, 165, 50); ctx.stroke();
+      ctx.strokeStyle = '#b82920'; ctx.lineWidth = 3.5; ctx.setLineDash([8, 6]);
+      ctx.beginPath(); ctx.moveTo(-140, 165); ctx.bezierCurveTo(-60, 80, 40, -10, 130, -145); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#3d281a'; ctx.font = `700 28px ${SERIF}`; ctx.textAlign = 'center';
+      ctx.fillText('岭南—长安驿道草图', 0, -182);
+      ctx.fillStyle = '#4a2b1c'; ctx.fillRect(-230, -258, 460, 16); ctx.fillRect(-230, 242, 460, 16);
+      ctx.restore();
+
+      // 温暖摇曳的青铜油灯光晕（笼罩李善德与案桌！）
+      const flick = 1 + Math.sin(t * 11.3) * 0.04 + Math.cos(t * 7.1) * 0.03;
+      const lampX = 1175, lampY = 620;
+      const lg = ctx.createRadialGradient(lampX, lampY, 12, lampX, lampY, 580 * flick);
+      lg.addColorStop(0, 'rgba(255, 228, 152, 0.62)');
+      lg.addColorStop(0.35, 'rgba(255, 162, 68, 0.25)');
+      lg.addColorStop(1, 'rgba(255, 130, 40, 0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lampX, lampY, 580 * flick, 0, Math.PI * 2); ctx.fill();
+
+      // 九品小吏李善德（12.42-17.16s 醉后惊醒接差，17.16-21.20s 伏案飞速拨算盘算账！）
+      const isAbacus = t >= L.l05.start - 0.12;
+      T.drawTangOfficial(ctx, 685, 816, 2.28, t, {
+        dir: 1,
+        action: isAbacus ? 'abacus' : 'drunk_scroll',
+        wind: isAbacus ? 0.35 : 0.75,
+        rimCol: 'rgba(255, 206, 118, 0.85)',
+      });
+
+      // 厚重红木书案（压在李善德腰际前，形成真实透视遮挡！）
+      const dg = ctx.createLinearGradient(0, 745, 0, 1080);
+      dg.addColorStop(0, '#5e3422'); dg.addColorStop(0.14, '#3d2015'); dg.addColorStop(1, '#1c0e0a');
+      ctx.fillStyle = dg; ctx.fillRect(0, 748, 1920, 332);
+      ctx.fillStyle = '#7a452c'; ctx.fillRect(0, 744, 1920, 10);
+
+      // 案左丰盈书房静物（卷宗 + 笔筒 + 青铜博山香炉与袅袅盘旋清烟！）
+      ctx.save();
+      ctx.fillStyle = '#c4a878'; ctx.fillRect(150, 704, 145, 16); ctx.fillRect(160, 720, 145, 16); ctx.fillRect(142, 736, 152, 12);
+      ctx.fillStyle = '#a8221b'; ctx.fillRect(216, 704, 14, 44);
+      ctx.fillStyle = '#5c3c22'; ctx.beginPath(); ctx.roundRect(332, 682, 42, 66, 6); ctx.fill();
+      ctx.strokeStyle = '#d4b483'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(344, 682); ctx.lineTo(334, 646); ctx.moveTo(356, 682); ctx.lineTo(364, 642); ctx.stroke();
+      // 精致青铜三足香炉 + 袅袅檀香飘入月光束！
+      ctx.fillStyle = '#6b5336';
+      ctx.fillRect(1312, 736, 8, 12); ctx.fillRect(1352, 736, 8, 12);
+      ctx.beginPath(); ctx.ellipse(1336, 724, 28, 16, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8c6e46'; ctx.beginPath(); ctx.moveTo(1312, 718); ctx.quadraticCurveTo(1336, 684, 1360, 718); ctx.closePath(); ctx.fill();
+      V.drawIncenseSmoke(ctx, 1336, 690, t, 260, '240, 224, 198', 0.36, 2);
+      ctx.restore();
+
+      // 案上青铜长明油灯 + 跳动火苗
+      ctx.fillStyle = '#6e5232';
+      ctx.fillRect(lampX - 38, 734, 76, 14);
+      ctx.fillRect(lampX - 8, 646, 16, 90);
+      ctx.beginPath(); ctx.ellipse(lampX, 646, 36, 12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff5c0';
+      ctx.beginPath(); ctx.ellipse(lampX, 622, 10 * flick, 22 * flick, Math.sin(t * 9) * 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff9830';
+      ctx.beginPath(); ctx.ellipse(lampX, 626, 6 * flick, 13 * flick, 0, 0, Math.PI * 2); ctx.fill();
+
+      // 案上道具切换：1A 醉酒青瓷壶 + 拍案朱红「荔枝使」委任敕牌 / 1B 真实拨动木算盘 + 宣纸账册！
+      if (!isAbacus) {
+        ctx.save(); ctx.translate(465, 736); ctx.rotate(-0.22);
+        const jg = ctx.createLinearGradient(-22, -62, 22, 0);
+        jg.addColorStop(0, '#7eb0a2'); jg.addColorStop(1, '#365e56');
+        ctx.fillStyle = jg; ctx.beginPath(); ctx.ellipse(0, -28, 28, 34, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(-10, -76, 20, 26);
+        ctx.restore();
+        // 倾倒小青瓷酒杯
+        ctx.save(); ctx.translate(525, 742); ctx.rotate(1.15);
+        ctx.fillStyle = '#7eb0a2'; ctx.beginPath(); ctx.roundRect(-10, -14, 20, 18, 4); ctx.fill();
+        ctx.restore();
+
+        const slamP = easeOut(seg(t, 14.25, 14.72));
+        if (slamP > 0.01) {
+          const sx = 945, sy = lerp(495, 712, slamP);
+          ctx.save(); ctx.translate(sx, sy); ctx.rotate(lerp(-0.28, -0.05, slamP));
+          ctx.fillStyle = '#c4241d';
+          ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 18;
+          ctx.beginPath(); ctx.roundRect(-86, -42, 172, 84, 10); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = '#ffd670'; ctx.lineWidth = 3; ctx.stroke();
+          ctx.fillStyle = '#ffebad'; ctx.font = `900 40px ${SERIF}`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('荔 枝 使', 0, 2);
+          ctx.restore();
+          if (slamP > 0.85) {
+            V.drawShockwaveBurst(ctx, sx, 735, seg(t, 14.66, 15.55), '255, 206, 118', '255, 132, 82', 14, 145);
+          }
+        }
+      } else {
+        // 紧贴李善德右手指尖的真实拨珠木制唐代算盘 + 摊开墨迹账册！
+        const abX = 815, abY = 678;
+        ctx.save(); ctx.translate(abX, abY);
+        ctx.fillStyle = '#f2e6ca'; ctx.fillRect(-175, 10, 148, 62);
+        ctx.strokeStyle = '#6b4f34'; ctx.lineWidth = 2;
+        for (let r = 0; r < 4; r++) { ctx.beginPath(); ctx.moveTo(-162, 22 + r * 13); ctx.lineTo(-42, 22 + r * 13); ctx.stroke(); }
+
+        ctx.fillStyle = '#381e12'; ctx.beginPath(); ctx.roundRect(-10, -2, 212, 82, 7); ctx.fill();
+        ctx.fillStyle = '#1c0e08'; ctx.fillRect(0, 8, 192, 62);
+        ctx.fillStyle = '#5c341d'; ctx.fillRect(0, 26, 192, 6);
+        for (let c = 0; c < 9; c++) {
+          const cx = 14 + c * 20;
+          ctx.strokeStyle = '#a88458'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(cx, 8); ctx.lineTo(cx, 70); ctx.stroke();
+          const active = Math.sin(t * 11.5 - c * 0.85) > 0.1;
+          ctx.fillStyle = '#e6b253';
+          ctx.beginPath(); ctx.ellipse(cx, active ? 19 : 14, 7, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(cx, active ? 40 : 50, 7, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(cx, active ? 52 : 62, 7, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+
+        // 算盘飞珠流光特效：每拨动算珠即腾起暖金算筹火星与若隐若现的古籍算字光粒！
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const glyphs = ['伍', '仟', '拾', '壹', '驿', '里', '算', '冰'];
+        for (let g = 0; g < 8; g++) {
+          const u = (t * 0.72 + g / 8) % 1;
+          const gx = abX + 20 + (g % 4) * 44 + Math.sin(u * 5 + g) * 24;
+          const gy = lerp(abY - 8, 435, u);
+          const a = Math.sin(u * Math.PI) * 0.62;
+          ctx.fillStyle = `rgba(255, 224, 138, ${a.toFixed(3)})`;
+          ctx.font = `700 22px ${SERIF}`; ctx.textAlign = 'center';
+          ctx.fillText(glyphs[g], gx, gy);
+          V.drawSparkleStar(ctx, gx + 16, gy - 12, 8 * Math.sin(u * Math.PI), 'rgba(255, 232, 160, 0.85)', t * 2 + g);
+        }
+        ctx.restore();
+
+        // 4 枚微光古风算账签（严格落位在 x: 845..1370 中央留白区，与右侧 1605 舆图挂轴完全分离零重叠！）
+        const calcs = [
+          { t0: 17.45, k: '总运距', v: '5,447 里', x: 965, y: 245 },
+          { t0: 18.25, k: '死线限期', v: '11 日', x: 1245, y: 245 },
+          { t0: 19.05, k: '换马驿站', v: '32 处', x: 965, y: 382 },
+          { t0: 19.85, k: '极限日速', v: '500 里/日', x: 1245, y: 382 },
+        ];
+        calcs.forEach((c) => {
+          const p = easeBack(seg(t, c.t0, c.t0 + 0.55));
+          if (p <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = clamp(p);
+          ctx.translate(c.x, c.y + (1 - p) * 26);
+          ctx.fillStyle = 'rgba(20, 32, 38, 0.90)';
+          ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 18;
+          ctx.beginPath(); ctx.roundRect(-124, -50, 248, 100, 14); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = 'rgba(245, 206, 122, 0.72)'; ctx.lineWidth = 2.2; ctx.stroke();
+          ctx.fillStyle = '#c8b48c'; ctx.font = `600 21px ${SANS}`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(c.k, 0, -19);
+          ctx.fillStyle = '#ffe08a'; ctx.font = `900 36px ${SERIF}`;
+          ctx.fillText(c.v, 0, 19);
+          ctx.restore();
+        });
+      }
+
+      // ---------- 右室 (x: 1920..3840)：岭南保鲜实验坊 · 双层竹瓮填冰实战 ----------
+      ctx.save();
+      ctx.translate(1920, 0);
+
+      // 工坊冷暖对撞氛围：左侧暖琥珀宫灯挂灯 + 右侧冰晶寒气蓝光！
+      const labBg = ctx.createLinearGradient(0, 0, W, H);
+      labBg.addColorStop(0, '#1e1b22'); labBg.addColorStop(0.5, '#132833'); labBg.addColorStop(1, '#0c1821');
+      ctx.fillStyle = labBg; ctx.fillRect(0, 0, W, H);
+      // 左侧垂挂暖橙唐风纸灯笼（冷暖光影交响！）
+      const wLg = ctx.createRadialGradient(585, 210, 10, 585, 210, 360);
+      wLg.addColorStop(0, 'rgba(255, 200, 110, 0.42)'); wLg.addColorStop(1, 'rgba(255, 160, 60, 0)');
+      ctx.fillStyle = wLg; ctx.beginPath(); ctx.arc(585, 210, 360, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#5c3c24'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(585, 0); ctx.lineTo(585, 165); ctx.stroke();
+      ctx.fillStyle = '#f5a94c'; ctx.beginPath(); ctx.ellipse(585, 205, 34, 44, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#5c2614'; ctx.fillRect(567, 160, 36, 9); ctx.fillRect(567, 245, 36, 9);
+
+      // 青石实验台与冷蓝体积光束
+      R.drawGodRays(ctx, 1120, 110, 6, 980, 0.85, 1.57, 'rgba(130, 224, 255, 0.14)', t);
+      const flg = ctx.createLinearGradient(0, 840, 0, H);
+      flg.addColorStop(0, '#2e3a42'); flg.addColorStop(1, '#141c22');
+      ctx.fillStyle = flg; ctx.fillRect(0, 845, W, H - 845);
+      ctx.fillStyle = '#475963'; ctx.fillRect(0, 842, W, 6);
+
+      // 墙上实验木架（盐罐 + 鲜红荔枝木筐）
+      ctx.fillStyle = '#422c1d'; ctx.fillRect(140, 245, 360, 16);
+      ctx.fillStyle = '#9c6e44'; ctx.beginPath(); ctx.roundRect(175, 175, 76, 70, 12); ctx.fill();
+      ctx.fillStyle = '#f2e8d2'; ctx.font = `700 26px ${SERIF}`; ctx.textAlign = 'center'; ctx.fillText('盐', 213, 218);
+      ctx.fillStyle = '#7a522e'; ctx.beginPath(); ctx.roundRect(295, 185, 150, 60, 10); ctx.fill();
+      [[330, 182], [365, 178], [400, 184], [347, 166], [383, 168]].forEach(([rx, ry]) => {
+        ctx.fillStyle = '#db262c'; ctx.beginPath(); ctx.arc(rx, ry, 14, 0, Math.PI * 2); ctx.fill();
+      });
+
+      // 脚旁装满原冰块的大木冰桶（一眼看懂李善德从哪取冰！）
+      ctx.save(); ctx.translate(585, 815);
+      ctx.fillStyle = '#5e3a20'; ctx.beginPath(); ctx.roundRect(-55, -26, 110, 62, 10); ctx.fill();
+      ctx.fillStyle = '#3d2210'; ctx.fillRect(-57, -10, 114, 10); ctx.fillRect(-57, 14, 114, 10);
+      [[-28, -32, -0.2], [2, -38, 0.15], [30, -30, 0.3], [-10, -48, -0.1]].forEach(([ix, iy, ir]) => {
+        ctx.save(); ctx.translate(ix, iy); ctx.rotate(ir);
+        ctx.fillStyle = '#96e4ff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.roundRect(-13, -13, 26, 26, 4); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      });
+      ctx.restore();
+
+      // 李善德站立抱冰投入双层竹瓮！
+      const fillProg = easeIO(seg(t, L.l06.start + 0.55, L.l06.end - 0.55));
+      T.drawTangOfficial(ctx, 732, 868, 2.1, t, {
+        dir: 1, action: 'pack_jar', wind: 0.4, rimCol: 'rgba(138, 228, 255, 0.78)',
+      });
+
+      // 抛物线飞入竹瓮顶部的发光冰晶颗粒（让"填冰"动作极度直观！）
+      if (fillProg > 0.02 && fillProg < 0.88) {
+        const arcU = (t * 1.15) % 1;
+        if (arcU > 0.42) {
+          const fu = (arcU - 0.42) / 0.58;
+          const ix = lerp(885, 1075, fu);
+          const iy = lerp(615, 485, fu) - Math.sin(fu * Math.PI) * 140;
+          ctx.save(); ctx.translate(ix, iy); ctx.rotate(fu * 2.4);
+          ctx.fillStyle = '#b8f2ff'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.roundRect(-14, -14, 28, 28, 5); ctx.fill(); ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 博物馆级动态双层竹瓮填冰剖面 + 封盖那一刹那的高能寒冰流光环爆！
+      T.drawBambooIceJar(ctx, 1115, 682, 1.48, t, fillProg);
+      // 环绕竹瓮的微光飘雪霜晶粒子
+      if (fillProg > 0.08) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let f = 0; f < 16; f++) {
+          const u = (t * 0.45 + f / 16) % 1;
+          const ang = u * Math.PI * 3 + f;
+          const fx = 1115 + Math.cos(ang) * lerp(185, 245, u);
+          const fy = lerp(815, 455, u);
+          const a = Math.sin(u * Math.PI) * 0.65 * clamp(fillProg * 1.4);
+          ctx.fillStyle = `rgba(176, 244, 255, ${a.toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(fx, fy, 3.2 + (f % 3), 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
+      V.drawShockwaveBurst(ctx, 1115, 520, seg(fillProg, 0.88, 1.0), '110, 244, 255', '210, 255, 245', 18, 220);
+
+      // 左侧三个工艺步骤胶囊（随 fillProg 逐条亮起）
+      const steps = [
+        { p0: 0.05, num: '01', txt: '盐水洗枝封口' },
+        { p0: 0.32, num: '02', txt: '双层竹瓮套陶' },
+        { p0: 0.60, num: '03', txt: '夹层填满寒冰' },
+      ];
+      steps.forEach((st, i) => {
+        const on = easeOut(seg(fillProg, st.p0, st.p0 + 0.18));
+        ctx.save();
+        ctx.translate(310, 420 + i * 105);
+        ctx.globalAlpha = lerp(0.28, 1.0, on);
+        ctx.fillStyle = on > 0.5 ? 'rgba(24, 68, 84, 0.92)' : 'rgba(20, 30, 38, 0.72)';
+        ctx.strokeStyle = on > 0.5 ? '#6ee2ff' : 'rgba(140, 175, 190, 0.35)'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.roundRect(-175, -36, 350, 72, 14); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#7ce8ff'; ctx.font = `700 24px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(st.num, -148, 1);
+        ctx.fillStyle = '#f6fcff'; ctx.font = `700 28px ${SANS}`;
+        ctx.fillText(st.txt, -96, 1);
+        ctx.restore();
+      });
+
+      // 右侧垂直「保鲜极限」翡翠琉璃进度柱（3 日 → 11 日！）
+      const daysVal = lerp(3, 11, fillProg);
+      const gx = 1585, gyTop = 215, gyBot = 775, gh = gyBot - gyTop;
+      ctx.save();
+      ctx.fillStyle = 'rgba(14, 28, 38, 0.88)';
+      ctx.strokeStyle = 'rgba(124, 224, 255, 0.52)'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.roundRect(gx - 120, gyTop - 72, 240, gh + 120, 18); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#a8d8e8'; ctx.font = `700 24px ${SANS}`; ctx.textAlign = 'center';
+      ctx.fillText('荔枝保鲜极限', gx, gyTop - 32);
+
+      // 槽轨与发光渐变冰柱
+      ctx.fillStyle = '#0d1b24';
+      ctx.beginPath(); ctx.roundRect(gx - 28, gyTop + 10, 56, gh - 90, 28); ctx.fill();
+      const fillH = lerp(58, gh - 96, fillProg);
+      const fg = ctx.createLinearGradient(0, gyBot - 80, 0, gyTop + 10);
+      fg.addColorStop(0, '#d9382e'); fg.addColorStop(0.45, '#f0b643'); fg.addColorStop(1, '#5ef2d6');
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.roundRect(gx - 24, gyBot - 82 - fillH, 48, fillH, 24); ctx.fill();
+
+      // 实时大数字「3 日 → 11 日」
+      ctx.fillStyle = fillProg > 0.85 ? '#66ffe0' : '#ffe08a';
+      ctx.font = `900 56px ${SERIF}`;
+      ctx.fillText(`${Math.round(daysVal)} 日`, gx, gyBot - 16);
+      ctx.restore();
+
+      ctx.restore(); // end 右室
+      ctx.restore(); // end panX
+    }
+
+    // ============ ACT 2 (26.81 - 35.78s): 五千里极限驿道狂飙 · 真四足骏马 × 青绿视差 × 驿站地图 ============
+    function drawAct2(t) {
+      const dt = Math.max(0, t - S[2]);
+      const actP = clamp(dt / (S[3] - S[2]));
+
+      // 1. 炽热盛夏苍青—琥珀长空 + 巨大红日 + 速度感斜射丁达尔光！
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#103542');
+      sky.addColorStop(0.42, '#286c6e');
+      sky.addColorStop(0.75, '#d49a56');
+      sky.addColorStop(1, '#f5d293');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+      const sunG = ctx.createRadialGradient(1480, 390, 20, 1480, 390, 460);
+      sunG.addColorStop(0, 'rgba(255, 244, 204, 0.92)');
+      sunG.addColorStop(0.3, 'rgba(255, 178, 92, 0.45)');
+      sunG.addColorStop(1, 'rgba(255, 160, 70, 0)');
+      ctx.fillStyle = sunG; ctx.beginPath(); ctx.arc(1480, 390, 460, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff0c4'; ctx.beginPath(); ctx.arc(1480, 390, 72, 0, Math.PI * 2); ctx.fill();
+
+      R.drawGodRays(ctx, 1480, 390, 6, 1300, 1.15, 2.55, 'rgba(255, 224, 152, 0.15)', t);
+      V.drawLensFlare(ctx, 1480, 390, W * 0.48, H * 0.52, '255, 206, 128', 0.62);
+
+      // 2. 五层高速视差青绿千里江山与玉带江河 + 飞瀑！
+      drawSongMountainLayer(605, 195, 0.0020, 1.1, dt * 65, '#295b6e', '#193e4f', 'rgba(240, 212, 145, 0.45)', 'rgba(242, 222, 178, 0.35)');
+      const wfX = ((1250 - dt * 165) % (W + 400) + W + 400) % (W + 400) - 200;
+      drawSongMountainLayer(725, 225, 0.0028, 3.4, dt * 165, '#1d695c', '#12423d', 'rgba(255, 208, 118, 0.65)', 'rgba(235, 212, 165, 0.30)');
+      V.drawWaterfall(ctx, wfX, 610, 18, 105, t, 0.7);
+
+      // 对岸青石堤岸小径（远方接力信使稳稳疾驰在堤岸驿道上，绝不在水面上凌波微步！）
+      ctx.fillStyle = '#36584b';
+      ctx.fillRect(0, 696, W, 24);
+      ctx.fillStyle = '#c4a46c';
+      ctx.fillRect(0, 706, W, 10);
+      const relayX = ((1750 - dt * 210) % 2400 + 2400) % 2400 - 200;
+      T.drawGallopingHorseAndRider(ctx, relayX, 712, 0.46, t + 1.5, { speed: 14.0, isNight: false });
+
+      // 中景奔流玉带江水与闪光水波！
+      const rivG = ctx.createLinearGradient(0, 718, 0, 795);
+      rivG.addColorStop(0, '#368a8a'); rivG.addColorStop(1, '#1d5961');
+      ctx.fillStyle = rivG; ctx.fillRect(0, 718, W, 76);
+      ctx.fillStyle = 'rgba(255, 236, 178, 0.35)';
+      for (let w = 0; w < 14; w++) {
+        const wx = ((w * 210 - dt * 290) % (W + 260) + W + 260) % (W + 260) - 130;
+        ctx.fillRect(wx, 734 + (w % 3) * 18, 88 + (w % 4) * 25, 4);
+      }
+
+      // 疾驰官道（黄土青石驿道）+ 呼啸后退的十里里程碑与松枝！
+      const roadG = ctx.createLinearGradient(0, 788, 0, H);
+      roadG.addColorStop(0, '#c79758'); roadG.addColorStop(0.32, '#8c5d30'); roadG.addColorStop(1, '#3b2414');
+      ctx.fillStyle = roadG; ctx.fillRect(0, 788, W, H - 788);
+      ctx.fillStyle = '#e8c17d'; ctx.fillRect(0, 788, W, 6);
+
+      // 呼啸掠过的里程石碑与草丛
+      for (let p = 0; p < 5; p++) {
+        const px = ((p * 520 - dt * 760) % (W + 680) + W + 680) % (W + 680) - 120;
+        ctx.fillStyle = '#4a3524'; ctx.fillRect(px, 738, 16, 54);
+        ctx.fillStyle = '#c42e24'; ctx.fillRect(px + 2, 744, 12, 16);
+      }
+
+      // 3. 画面视觉主核：超大精修 2-Bone IK 全速疾驰唐代骏马与红披风信使 + 破风气流缎带 + 景深呼啸赤旗前景！
+      const horseX = lerp(520, 845, easeIO(actP)) + Math.sin(t * 2.1) * 24;
+      T.drawGallopingHorseAndRider(ctx, horseX, 888, 2.02, t, { speed: 14.8, isNight: false });
+      V.drawWindSlipstream(ctx, horseX + 185, 625, 520, 16, t, 'rgba(255, 246, 214, 0.42)', 2.8);
+      V.drawWindSlipstream(ctx, horseX + 150, 745, 460, 12, t + 1.2, 'rgba(255, 214, 142, 0.34)', 2.2);
+      V.drawWindSlipstream(ctx, horseX + 90, 855, 420, 10, t + 2.3, 'rgba(255, 232, 178, 0.32)', 2.4);
+
+      // 动漫感速度流线 + 前景高速掠过的驿站赤旗杆与松枝暗影（电影级景深与冲击力！）
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 240, 198, 0.28)'; ctx.lineWidth = 2.5;
+      for (let s = 0; s < 12; s++) {
+        const sx = ((s * 310 - dt * 1550) % (W + 400) + W + 400) % (W + 400) - 200;
+        const sy = 440 + (s % 6) * 76;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 135 + (s % 3) * 55, sy); ctx.stroke();
+      }
+      ctx.restore();
+      V.drawForegroundSpeedPass(ctx, W, H, dt, 1480);
+
+      // 4. 顶部超清爽「五千里急递驿路图」素绢横轴 (x: 80..1440) + 右上角独立「驿程牌」 (x: 1500..1845) — 零重叠！
+      ctx.save();
+      // 左侧长卷底板
+      ctx.fillStyle = 'rgba(13, 30, 38, 0.84)';
+      ctx.strokeStyle = 'rgba(240, 204, 124, 0.62)'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.roundRect(78, 74, 1368, 166, 18); ctx.fill(); ctx.stroke();
+
+      const stations = [
+        { name: '广州', x: 165, y: 175, p: 0.00 },
+        { name: '梅关', x: 405, y: 142, p: 0.16 },
+        { name: '潭州', x: 650, y: 172, p: 0.34 },
+        { name: '江陵', x: 895, y: 138, p: 0.52 },
+        { name: '襄阳', x: 1140, y: 168, p: 0.72 },
+        { name: '长安', x: 1365, y: 134, p: 0.94 },
+      ];
+      // 底层虚线驿路
+      ctx.strokeStyle = 'rgba(255, 232, 180, 0.28)'; ctx.lineWidth = 4; ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      stations.forEach((st, i) => (i === 0 ? ctx.moveTo(st.x, st.y) : ctx.lineTo(st.x, st.y)));
+      ctx.stroke(); ctx.setLineDash([]);
+
+      // 动态燃烧推进的朱红金边驿脉！
+      const routeP = easeIO(seg(t, S[2] + 0.3, S[3] - 0.6));
+      const totalSeg = stations.length - 1;
+      const curSeg = routeP * totalSeg;
+      ctx.strokeStyle = '#ff5238'; ctx.lineWidth = 6;
+      ctx.shadowColor = '#ff7240'; ctx.shadowBlur = 14;
+      ctx.beginPath();
+      let headX = stations[0].x, headY = stations[0].y;
+      for (let i = 0; i < totalSeg; i++) {
+        const sp = clamp(curSeg - i, 0, 1);
+        if (sp <= 0) break;
+        const x1 = stations[i].x, y1 = stations[i].y;
+        const x2 = stations[i + 1].x, y2 = stations[i + 1].y;
+        if (i === 0) ctx.moveTo(x1, y1);
+        headX = lerp(x1, x2, sp); headY = lerp(y1, y2, sp);
+        ctx.lineTo(headX, headY);
+      }
+      ctx.stroke(); ctx.shadowBlur = 0;
+
+      // 领跑火点
+      ctx.fillStyle = '#fff5bd'; ctx.shadowColor = '#ff9d3b'; ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.arc(headX, headY, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // 六大历史站点逐一绽放点亮 + 抵达瞬间火星波纹爆发！
+      stations.forEach((st) => {
+        const lit = routeP >= st.p - 0.02;
+        if (lit) {
+          const hitP = clamp((routeP - st.p + 0.02) / 0.14);
+          V.drawShockwaveBurst(ctx, st.x, st.y, hitP, '255, 118, 66', '255, 232, 148', 8, 46);
+        }
+        ctx.fillStyle = lit ? '#ff4630' : '#3a5562';
+        ctx.strokeStyle = lit ? '#ffe694' : 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2.8;
+        ctx.beginPath(); ctx.arc(st.x, st.y, lit ? 10 : 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = lit ? '#fff4d4' : '#8aa5b0';
+        ctx.font = `${lit ? 900 : 600} 26px ${SERIF}`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(st.name, st.x, st.y - 34);
+      });
+
+      // 右上角完全独立的鎏金黑漆「急递驿程牌」(与地图相距 54px，绝不撞字！)
+      ctx.fillStyle = 'rgba(13, 30, 38, 0.90)';
+      ctx.strokeStyle = '#ffd670'; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.roundRect(1500, 74, 342, 166, 18); ctx.fill(); ctx.stroke();
+
+      const curDay = Math.min(11, Math.max(1, Math.floor(lerp(1, 11.4, routeP))));
+      const curLi = Math.round(lerp(0, 5447, routeP));
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#e0b868'; ctx.font = `700 22px ${SANS}`;
+      ctx.fillText('急 递 倒 计 时', 1671, 108);
+      ctx.fillStyle = '#ffebad'; ctx.font = `900 50px ${SERIF}`;
+      ctx.fillText(`第 ${String(curDay).padStart(2, '0')} 日`, 1671, 158);
+      ctx.fillStyle = '#ff7b54'; ctx.font = `700 24px ${MONO}`;
+      ctx.fillText(`${curLi.toLocaleString()} / 5,447 里`, 1671, 208);
+      ctx.restore();
+    }
+
+    // ============ ACT 3 (35.78 - 44.909s): 六月初一暴雨冲入长安 → 驿站熄火与岭南斩树 ============
+    function drawAct3(t) {
+      const splitP = easeIO(seg(t, L.l10.start - 0.15, L.l10.start + 0.65));
+
+      // 沉郁黛蓝—焦墨暴雨夜空
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#070c18'); sky.addColorStop(0.5, '#131d30'); sky.addColorStop(1, '#261e26');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+      // 暴雨夜分形叉状冷蓝闪电（在 36.7s、38.4s、41.8s 劈亮墨蓝云层！）
+      const bolts = [
+        { t0: 36.65, x1: 680, y1: 0, x2: 520, y2: 580, seed: 11 },
+        { t0: 38.35, x1: 1090, y1: 0, x2: 960, y2: 540, seed: 27 },
+        { t0: 41.80, x1: 920, y1: 0, x2: 1040, y2: 520, seed: 43 },
+      ];
+      bolts.forEach((b) => {
+        const dtL = t - b.t0;
+        if (dtL >= 0 && dtL < 0.42) {
+          const ba = Math.sin((dtL / 0.42) * Math.PI) * (dtL < 0.18 ? 1.0 : 0.65);
+          ctx.fillStyle = `rgba(175, 212, 255, ${(ba * 0.18).toFixed(3)})`;
+          ctx.fillRect(0, 0, W, H);
+          V.drawLightningBolt(ctx, b.x1, b.y1, b.x2, b.y2, b.seed, ba);
+        }
+      });
+
+      // ---------- 3A (35.78 - 39.67s): 最后一骑暴雨夜冲进灯火通明的长安城门！ ----------
+      if (splitP < 0.99) {
+        ctx.save();
+        ctx.globalAlpha = 1 - splitP;
+        drawSongMountainLayer(760, 180, 0.0024, 1.8, 0, '#182236', '#0d1320', 'rgba(130, 158, 196, 0.28)', 'rgba(12, 16, 26, 0.4)');
+
+        // 暴雨夜灯火璀璨的宏伟长安城门（右侧守候终点 + 暖金城门迎光束照亮冲刺骏马！）
+        const gateGlow = ctx.createRadialGradient(1485, 760, 30, 1485, 760, 560);
+        gateGlow.addColorStop(0, 'rgba(255, 184, 84, 0.58)'); gateGlow.addColorStop(0.55, 'rgba(255, 138, 48, 0.22)'); gateGlow.addColorStop(1, 'rgba(255, 130, 40, 0)');
+        ctx.fillStyle = gateGlow; ctx.beginPath(); ctx.arc(1485, 760, 560, 0, Math.PI * 2); ctx.fill();
+        T.drawChanganGate(ctx, 1485, 845, 1.08, t, true);
+
+        // 雨夜湿润青石官道 + 延伸向信使脚下的暖金灯影倒映！
+        const rd = ctx.createLinearGradient(0, 840, 0, H);
+        rd.addColorStop(0, '#252b3b'); rd.addColorStop(1, '#0c1018');
+        ctx.fillStyle = rd; ctx.fillRect(0, 842, W, H - 842);
+        const refG = ctx.createLinearGradient(680, 845, 1760, 1080);
+        refG.addColorStop(0, 'rgba(255, 168, 72, 0.08)'); refG.addColorStop(0.55, 'rgba(255, 178, 82, 0.36)'); refG.addColorStop(1, 'rgba(255, 140, 40, 0)');
+        ctx.fillStyle = refG; ctx.fillRect(680, 845, 1080, 235);
+
+        // 孤骑披风带火星全速冲向朱雀门洞！
+        const chargeP = easeOut(seg(t, S[3], L.l10.start));
+        const rx = lerp(240, 1140, chargeP);
+        // 骑士身后一团暖红火把反光，让雨夜主角轮廓极具映画冲击力！
+        const rHalo = ctx.createRadialGradient(rx + 60, 760, 15, rx + 20, 760, 260);
+        rHalo.addColorStop(0, 'rgba(255, 174, 82, 0.32)'); rHalo.addColorStop(1, 'rgba(255, 130, 40, 0)');
+        ctx.fillStyle = rHalo; ctx.beginPath(); ctx.arc(rx + 20, 760, 260, 0, Math.PI * 2); ctx.fill();
+        // 湿润青石官道漫天雨滴水花涟漪！
+        V.drawRainPuddleRipples(ctx, W, 865, 1020, t, 22, '182, 216, 248');
+        T.drawGallopingHorseAndRider(ctx, rx, 892, 1.72, t, { speed: 15.8, isNight: true });
+        V.drawWindSlipstream(ctx, rx + 135, 725, 380, 12, t, 'rgba(255, 206, 138, 0.34)', 2.4);
+
+        // 左上角雨夜日期题签
+        const dtIn = easeOut(seg(t, S[3] + 0.2, S[3] + 0.9));
+        ctx.globalAlpha = (1 - splitP) * dtIn;
+        ctx.fillStyle = 'rgba(14, 18, 30, 0.78)';
+        ctx.strokeStyle = 'rgba(255, 186, 98, 0.65)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(104, 118, 430, 112, 14); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffcf7d'; ctx.font = `900 42px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('六月初一 · 孤骑抵京', 319, 174);
+        ctx.restore();
+      }
+
+      // ---------- 3B (39.67 - 44.91s): 史诗代价——驿站熄火化烟 + 岭南荔枝树轰然倒下！ ----------
+      if (splitP > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = splitP;
+        const dtB = Math.max(0, t - L.l10.start);
+
+        // 远景焦红余烬映照的暗青色山脊（提高层次对比度！）
+        const ag = ctx.createRadialGradient(960, 880, 80, 960, 820, 960);
+        ag.addColorStop(0, 'rgba(196, 62, 34, 0.42)'); ag.addColorStop(1, 'rgba(14, 18, 30, 0)');
+        ctx.fillStyle = ag; ctx.fillRect(0, 0, W, H);
+        drawSongMountainLayer(745, 205, 0.0022, 2.6, 0, '#2a3044', '#161a28', 'rgba(235, 128, 78, 0.48)', 'rgba(16, 18, 28, 0.45)');
+
+        // 右半山脊：4 座精修唐代木构飞檐驿站烽火楼（依次熄灭化作冷灰长烟！）
+        const towers = [
+          { x: 1085, y: 765, sc: 0.98, extT: 0.5 },
+          { x: 1295, y: 720, sc: 0.88, extT: 1.4 },
+          { x: 1500, y: 755, sc: 0.95, extT: 2.3 },
+          { x: 1710, y: 785, sc: 1.04, extT: 3.1 },
+        ];
+        towers.forEach((tw, idx) => {
+          const flameAlive = clamp(1 - (dtB - tw.extT) / 0.85);
+          ctx.save(); ctx.translate(tw.x, tw.y); ctx.scale(tw.sc, tw.sc);
+          // 唐代木构交叉梁架烽火台 + 起翘小檐屋顶
+          ctx.fillStyle = '#25212d';
+          ctx.beginPath(); ctx.moveTo(-42, 0); ctx.lineTo(-28, -116); ctx.lineTo(28, -116); ctx.lineTo(42, 0); ctx.closePath(); ctx.fill();
+          ctx.strokeStyle = '#3d3340'; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(-34, -18); ctx.lineTo(28, -100); ctx.moveTo(34, -18); ctx.lineTo(-28, -100); ctx.stroke();
+          // 飞檐平台
+          ctx.fillStyle = '#2f2836';
+          ctx.beginPath(); ctx.moveTo(-58, -112); ctx.quadraticCurveTo(0, -126, 58, -112); ctx.lineTo(48, -126); ctx.lineTo(-48, -126); ctx.closePath(); ctx.fill();
+          // 熄灭前跳动烽火光晕
+          if (flameAlive > 0.02) {
+            const fg = ctx.createRadialGradient(0, -148, 5, 0, -148, 108 * flameAlive);
+            fg.addColorStop(0, `rgba(255, 224, 128, ${flameAlive})`);
+            fg.addColorStop(0.5, `rgba(255, 96, 38, ${flameAlive * 0.65})`);
+            fg.addColorStop(1, 'rgba(255, 60, 20, 0)');
+            ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(0, -148, 108 * flameAlive, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ffa23d';
+            ctx.beginPath(); ctx.ellipse(0, -145, 16 * flameAlive, 30 * flameAlive, Math.sin(t * 10 + idx) * 0.15, 0, Math.PI * 2); ctx.fill();
+          }
+          // 熄灭后缓缓升起的惨淡冷灰烟缕！
+          const smokeAmt = 1 - flameAlive;
+          if (smokeAmt > 0.05) {
+            for (let sm = 0; sm < 6; sm++) {
+              const u = (t * 0.38 + sm / 6 + idx * 0.2) % 1;
+              const sx = Math.sin(u * 4 + idx) * 26 + u * 35;
+              const sy = lerp(-132, -335, u);
+              ctx.fillStyle = `rgba(164, 180, 204, ${Math.sin(u * Math.PI) * 0.34 * smokeAmt})`;
+              ctx.beginPath(); ctx.arc(sx, sy, lerp(14, 44, u), 0, Math.PI * 2); ctx.fill();
+            }
+          }
+          ctx.restore();
+        });
+
+        // 左半山坡：5 棵苍劲岭南古荔枝树被砍倒倾斜（带暖红逆光边缘 + 清晰切口！）
+        const trees = [
+          { x: 205, y: 830, sc: 1.12, fallT: 0.4, dir: 1 },
+          { x: 380, y: 795, sc: 0.98, fallT: 1.2, dir: -1 },
+          { x: 545, y: 845, sc: 1.20, fallT: 2.0, dir: 1 },
+          { x: 725, y: 815, sc: 0.92, fallT: 2.8, dir: 1 },
+          { x: 865, y: 855, sc: 1.02, fallT: 3.5, dir: -1 },
+        ];
+        trees.forEach((tr) => {
+          const fp = easeIO(seg(dtB, tr.fallT, tr.fallT + 1.15));
+          ctx.save(); ctx.translate(tr.x, tr.y); ctx.scale(tr.sc, tr.sc);
+          ctx.fillStyle = '#36241d'; ctx.fillRect(-16, -24, 32, 26);
+          ctx.fillStyle = '#e0b882'; ctx.beginPath(); ctx.ellipse(0, -24, 16, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+
+          ctx.save();
+          ctx.translate(0, -24);
+          ctx.rotate(fp * 1.18 * tr.dir);
+          ctx.fillStyle = '#2d1e1c';
+          ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-9, -155); ctx.lineTo(9, -155); ctx.lineTo(14, 0); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#1e3834';
+          ctx.beginPath(); ctx.arc(0, -178, 74, 0, Math.PI * 2); ctx.arc(-48, -148, 50, 0, Math.PI * 2); ctx.arc(52, -152, 48, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(235, 118, 72, 0.36)'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(0, -178, 74, -Math.PI * 0.85, -Math.PI * 0.15); ctx.stroke();
+          ctx.fillStyle = '#d43028';
+          [[-32, -165], [18, -192], [44, -142], [-10, -146]].forEach(([lx, ly]) => {
+            ctx.beginPath(); ctx.arc(lx, ly, 7.5, 0, Math.PI * 2); ctx.fill();
+          });
+          ctx.restore();
+          // 树木刚遭砍伐瞬间迸发清冷银白刀光闪切 + 零落残叶爆发特效！
+          const slashP = seg(dtB, tr.fallT - 0.12, tr.fallT + 0.38);
+          if (slashP > 0.01 && slashP < 0.99) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const sa = Math.sin(slashP * Math.PI);
+            ctx.strokeStyle = `rgba(235, 248, 255, ${(sa * 0.92).toFixed(3)})`;
+            ctx.lineWidth = 5 * sa; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(-48, -42); ctx.quadraticCurveTo(0, -24, 52, -8); ctx.stroke();
+            ctx.restore();
+            V.drawShockwaveBurst(ctx, 0, -24, slashP, '255, 118, 72', '255, 232, 178', 8, 74);
+          }
+          ctx.restore();
+        });
+
+        // 暗湿地面 + 前景倒塌的破损驿车木轮
+        const gr = ctx.createLinearGradient(0, 825, 0, H);
+        gr.addColorStop(0, '#1d1921'); gr.addColorStop(1, '#0b0a10');
+        ctx.fillStyle = gr; ctx.fillRect(0, 825, W, H - 825);
+
+        ctx.save(); ctx.translate(970, 895); ctx.rotate(-0.35);
+        ctx.strokeStyle = '#3d2a20'; ctx.lineWidth = 10;
+        ctx.beginPath(); ctx.ellipse(0, 0, 74, 34, 0, 0, Math.PI * 2); ctx.stroke();
+        for (let sp = 0; sp < 8; sp++) {
+          const a = sp * Math.PI / 4;
+          ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 70, Math.sin(a) * 31); ctx.stroke();
+        }
+        ctx.restore();
+
+        // 漫天飞散的红叶与余烬火花！
+        embers.forEach((em) => {
+          const ex = (em.x + t * em.vx) % (W + 120) - 60;
+          const ey = ((em.y + t * em.vy) % (H + 120) + H + 120) % (H + 120) - 60;
+          ctx.save(); ctx.translate(ex, ey); ctx.rotate(t * 2.5 + em.ph);
+          if (em.isLeaf) {
+            ctx.fillStyle = 'rgba(186, 46, 36, 0.78)';
+            ctx.beginPath(); ctx.ellipse(0, 0, em.r * 2.2, em.r * 0.9, 0, 0, Math.PI * 2); ctx.fill();
+          } else {
+            ctx.fillStyle = 'rgba(255, 148, 62, 0.85)';
+            ctx.beginPath(); ctx.arc(0, 0, em.r * 0.75, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.restore();
+        });
+
+        // 顶部两枚克制沉重的史实代价注脚牌
+        const c1 = easeOut(seg(dtB, 0.35, 1.0));
+        const c2 = easeOut(seg(dtB, 1.35, 2.0));
+        [
+          { p: c1, x: 560, txt: '岭南荔枝林 · 伐尽百亩' },
+          { p: c2, x: 1360, txt: '沿途三十二驿 · 耗尽民力' },
+        ].forEach((b) => {
+          if (b.p <= 0.01) return;
+          ctx.save(); ctx.globalAlpha = splitP * b.p;
+          ctx.fillStyle = 'rgba(18, 16, 24, 0.82)';
+          ctx.strokeStyle = 'rgba(218, 92, 62, 0.65)'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.roundRect(b.x - 210, 118 + (1 - b.p) * 18, 420, 72, 12); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#f5d2c4'; ctx.font = `700 30px ${SERIF}`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.txt, b.x, 154 + (1 - b.p) * 18);
+          ctx.restore();
+        });
+        ctx.restore();
+      }
+
+      // 贯穿全幕的银色斜飞骤雨丝！
+      ctx.save();
+      ctx.strokeStyle = 'rgba(186, 214, 242, 0.32)';
+      raindrops.forEach((rd) => {
+        const rx = ((rd.x - t * rd.spd * 0.28) % (W + 300) + W + 300) % (W + 300) - 100;
+        const ry = (rd.y + t * rd.spd) % (H + 100) - 50;
+        ctx.lineWidth = rd.w;
+        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - rd.len * 0.28, ry + rd.len); ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    // ============ ACT 4 (44.909 - 54.877s): 长安破晓金光 · 李善德桥头回望 · 金句与朱砂印落定 ============
+    function drawAct4(t) {
+      const dt = Math.max(0, t - S[4]);
+      const dawnP = easeIO(seg(dt, 0, 4.2));
+
+      // 52.40s 朱砂印落章那一刹那的极细腻 5px 微震冲击！
+      const stampStart = 52.40;
+      const shakeDur = t >= stampStart && t < stampStart + 0.32 ? (1 - (t - stampStart) / 0.32) : 0;
+      const sxShake = Math.sin(t * 78) * 5.5 * shakeDur;
+      const syShake = Math.cos(t * 64) * 4.5 * shakeDur;
+
+      ctx.save();
+      ctx.translate(sxShake, syShake);
+
+      // 1. 绝美盛唐破晓天光（从静谧青黛渐变到杏粉金辉！）
+      const sky = ctx.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#162440');
+      sky.addColorStop(0.32, '#474566');
+      sky.addColorStop(0.62, '#d47c5e');
+      sky.addColorStop(0.84, '#ffcf86');
+      sky.addColorStop(1, '#fff0c4');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+      // 跃出朱雀门重檐背后的巨大破晓红金朝阳 + 浩瀚丁达尔光束！
+      const sunX = 1275, sunY = lerp(690, 565, dawnP);
+      const sg = ctx.createRadialGradient(sunX, sunY, 20, sunX, sunY, 640);
+      sg.addColorStop(0, 'rgba(255, 252, 232, 0.98)');
+      sg.addColorStop(0.22, 'rgba(255, 214, 132, 0.72)');
+      sg.addColorStop(0.55, 'rgba(242, 136, 92, 0.28)');
+      sg.addColorStop(1, 'rgba(242, 136, 92, 0)');
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sunX, sunY, 640, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff8df'; ctx.beginPath(); ctx.arc(sunX, sunY, 108, 0, Math.PI * 2); ctx.fill();
+
+      R.drawGodRays(ctx, sunX, sunY, 9, 1520, 1.95, -1.57, 'rgba(255, 234, 178, 0.18)', t);
+      V.drawLensFlare(ctx, sunX, sunY, W * 0.45, H * 0.55, '255, 214, 136', 0.72 * dawnP);
+
+      // 漫天粉金晨云 + 迎着破晓起飞的 6 只白鹤群！
+      drawSilkCloud(350 + dt * 10, 220, 1.35, '#ffe8d2', '#c88078', 0.55);
+      drawSilkCloud(1580 - dt * 12, 255, 1.45, '#fff0d6', '#e09a78', 0.65);
+      drawSilkCloud(960 + dt * 8, 395, 1.15, '#ffebd0', '#d88c6c', 0.48);
+
+      [
+        [980, 320, 0.78, 0], [1070, 280, 0.65, 1.1], [1155, 340, 0.58, 2.2],
+        [1390, 240, 0.62, 3.3], [1480, 295, 0.72, 4.4],
+      ].forEach(([cx, cy, cs, ph]) => {
+        drawCrane(cx + dt * 26, cy - dt * 6 + Math.sin(t * 1.6 + ph) * 8, cs, t, ph, 1);
+      });
+
+      // 远山薄雾轮廓
+      drawSongMountainLayer(835, 135, 0.0020, 0.8, 0, '#5c4b5c', '#362d42', 'rgba(255, 214, 148, 0.45)', 'rgba(255, 206, 142, 0.30)');
+
+      // 2. 右侧巍峨盛唐长安朱雀门城楼群（镀满破晓金边！）+ 护城河真实水面倒影波纹！
+      T.drawChanganGate(ctx, 1275, 845, 1.24, t, false);
+
+      // 护城河粼粼金波 + 真实上下翻转的朱雀门朦胧金影倒映！
+      const watG = ctx.createLinearGradient(0, 842, 0, 965);
+      watG.addColorStop(0, '#c48358'); watG.addColorStop(0.5, '#6e4e54'); watG.addColorStop(1, '#262230');
+      ctx.fillStyle = watG; ctx.fillRect(0, 842, W, 130);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 842, W, 118); ctx.clip();
+      ctx.globalAlpha = 0.24;
+      ctx.translate(1275, 845); ctx.scale(1.24, -0.34);
+      T.drawChanganGate(ctx, 0, 0, 1.0, t, false);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255, 232, 168, 0.46)';
+      for (let w = 0; w < 22; w++) {
+        const wy = 848 + w * 5.2;
+        const ww = 180 + Math.sin(t * 2.5 + w * 1.4) * 85;
+        ctx.fillRect(1275 - ww / 2 + Math.sin(t * 1.8 + w) * 32, wy, ww, 2.8);
+      }
+
+      // 3. 前景汉白玉唐代石桥栏杆 + 左侧风中独立遥望长安的李善德！
+      const brG = ctx.createLinearGradient(0, 935, 0, H);
+      brG.addColorStop(0, '#78685c'); brG.addColorStop(0.2, '#4a3e38'); brG.addColorStop(1, '#1f1a1c');
+      ctx.fillStyle = brG; ctx.fillRect(0, 935, W, H - 935);
+      // 桥栏横扶手与望柱
+      ctx.fillStyle = '#9c8a78'; ctx.fillRect(0, 886, 860, 14);
+      for (let px = 65; px <= 845; px += 155) {
+        ctx.fillStyle = '#8a7868'; ctx.fillRect(px - 12, 868, 24, 72);
+        ctx.fillStyle = '#c4ad92'; ctx.beginPath(); ctx.arc(px, 864, 13, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // 九品小吏李善德（风中大袖与幞头软脚飘带猎猎飞扬，昂首静望长安！）
+      T.drawTangOfficial(ctx, 415, 976, 2.25, t, {
+        dir: 1, action: 'gaze', wind: 1.45, rimCol: 'rgba(255, 224, 146, 0.96)',
+      });
+
+      // 4. 左上角开阔深黛晨空（柔和暗光衬托，零干扰朝阳光晕！）：沉静有力大字终章金句 + 52.40s 朱砂印落定！
+      const q0 = easeOut(seg(t, L.l11.start, L.l11.start + 0.85));
+      const q1 = easeOut(seg(t, L.l12.start, L.l12.start + 0.95));
+      const q2 = easeOut(seg(t, L.l12.start + 1.55, L.l12.start + 2.55));
+      const q3 = easeOut(seg(t, L.l12.start + 2.85, L.l12.start + 3.65));
+
+      ctx.save();
+      if (q0 > 0.01) {
+        const bgPad = ctx.createRadialGradient(450, 275, 40, 450, 275, 560);
+        bgPad.addColorStop(0, `rgba(14, 22, 44, ${0.42 * q0})`); bgPad.addColorStop(1, 'rgba(14, 22, 44, 0)');
+        ctx.fillStyle = bgPad; ctx.fillRect(0, 0, 1080, 560);
+      }
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(10, 14, 30, 0.92)'; ctx.shadowBlur = 22;
+
+      if (q0 > 0.01) {
+        ctx.globalAlpha = q0;
+        ctx.fillStyle = '#ffdba0'; ctx.font = `700 26px ${SANS}`;
+        ctx.fillText('— 马伯庸写尽了普通人的尊严 —', 108, 148 + (1 - q0) * 16);
+      }
+      if (q1 > 0.01) {
+        ctx.globalAlpha = q1;
+        ctx.fillStyle = '#fffaf0'; ctx.font = `900 54px ${SERIF}`;
+        ctx.fillText('就算失败，我也想知道，', 104, 232 + (1 - q1) * 20);
+      }
+      if (q2 > 0.01) {
+        ctx.globalAlpha = q2;
+        ctx.fillStyle = '#ffe082'; ctx.font = `900 56px ${SERIF}`;
+        ctx.fillText('自己倒在距离终点多远的地方。', 104, 318 + (1 - q2) * 20);
+      }
+      if (q3 > 0.01) {
+        ctx.globalAlpha = q3;
+        ctx.fillStyle = 'rgba(255, 236, 198, 0.90)'; ctx.font = `700 26px ${SERIF}`;
+        ctx.fillText('《长安的荔枝》 · 马伯庸 著', 108, 404);
+      }
+      ctx.restore();
+
+      // 52.40s 与配乐朱砂落印重击音效严丝合缝对齐的「长安荔枝」朱砂方印 + 墨溅金辉双环冲击波！
+      const sealP = seg(t, stampStart, stampStart + 0.85);
+      drawVermilionSeal(512, 404, 80, ['长', '安', '荔', '枝'], sealP, t);
+      V.drawShockwaveBurst(ctx, 512, 404, seg(t, stampStart + 0.08, stampStart + 1.25), '240, 68, 52', '255, 224, 132', 22, 185);
+      // 终章晨空闪烁金星微辉
+      V.drawSparkleStar(ctx, 868, 224, 16 * q2 * (0.55 + 0.45 * Math.sin(t * 3.5)), 'rgba(255, 244, 198, 0.92)', t * 0.6);
+      V.drawSparkleStar(ctx, 162, 378, 12 * q3 * (0.55 + 0.45 * Math.cos(t * 4.1)), 'rgba(255, 236, 178, 0.85)', -t * 0.5);
+
+      drawAmbientMotes(t, 'rgba(255, 236, 178, 0.65)');
+      ctx.restore();
+    }
+
+    // ============ 底部电影感双行自适应字幕（尾声大字金句出现时自动隐退，永不撞车！） ============
+    function drawSubtitle(t) {
+      if (t >= L.l11.start - 0.12) return;
+      const ln = tl.lines.find((x) => t >= x.start - 0.05 && t <= x.end + 0.14);
+      if (!ln) return;
+      const a = Math.min(easeOut(seg(t, ln.start - 0.05, ln.start + 0.18)), 1 - seg(t, ln.end - 0.05, ln.end + 0.14));
+      if (a <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.font = `600 34px ${SANS}`;
+      const txt = ln.text;
+      const tw = ctx.measureText(txt).width;
+      const bw = Math.min(W - 220, tw + 88);
+      const bh = 66;
+      const y = H - 72;
+      ctx.fillStyle = 'rgba(11, 20, 26, 0.80)';
+      ctx.strokeStyle = 'rgba(244, 210, 134, 0.48)'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.roundRect((W - bw) / 2, y - bh / 2, bw, bh, 20); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff9ec'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, W / 2, y + 1);
+      ctx.restore();
+    }
+
+    const acts = [drawAct0, drawAct1, drawAct2, drawAct3, drawAct4];
+    const starts = [S[0], S[1], S[2], S[3], S[4]];
+
+    window.renderFrame = (t) => {
+      ctx.save();
+      ctx.clearRect(0, 0, W, H);
+      let idx = 0;
+      for (let i = starts.length - 1; i >= 0; i--) { if (t >= starts[i]) { idx = i; break; } }
+      if (idx > 0 && t < starts[idx] + 0.42) {
+        const tp = easeIO((t - starts[idx]) / 0.42);
+        acts[idx - 1](t);
+        ctx.save(); ctx.globalAlpha = tp; acts[idx](t); ctx.restore();
+      } else {
+        acts[idx](t);
+      }
+
+      // 统一胶片微颗粒 + 温柔影院暗角（让纯代码矢量拥有高定绘本印刷质感！）
+      ctx.fillStyle = grainPat; ctx.fillRect(0, 0, W, H);
+      const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, H * 0.35, W * 0.5, H * 0.5, W * 0.62);
+      vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(6, 12, 18, 0.38)');
+      ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
+
+      drawSubtitle(t);
+      ctx.restore();
+    };
+
+    window.renderFrame(0);
+    window.__BOOK_READY = true;
+  } catch (err) {
+    window.__BOOK_ERR = String(err && err.stack || err);
+    console.error(err);
+  }
+})();
+</script>
+</body>
+</html>

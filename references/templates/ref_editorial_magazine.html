@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BookCinema V5 · 04 金字塔原理（Vox 瑞士网格 × 2D 刚体物理 × 职场双人骨骼戏剧）</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/900.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5/700.css">
+<style>html,body{margin:0;background:#F4EFE6;overflow:hidden}</style>
+<script src="../engine/kurz_rig.js"></script>
+<script src="../engine/vfx_kit.js"></script>
+<script src="../engine/office_rig.js"></script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(async () => {
+  try {
+    const tlRes = await fetch('/自研四风格标杆/audio/04-pyramid/timeline.json');
+    const tl = await tlRes.json();
+    const W = 1080, H = 1920;
+    const S = tl.scene_starts;
+    const L = Object.fromEntries(tl.lines.map((x) => [x.id, x]));
+
+    const canvas = document.getElementById('stage');
+    canvas.width = W; canvas.height = H;
+    if (!location.search.includes('render=1')) {
+      canvas.style.maxWidth = '100vw'; canvas.style.maxHeight = '100vh';
+      canvas.style.display = 'block'; canvas.style.margin = '0 auto';
+    }
+    const ctx = canvas.getContext('2d');
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+
+    const R = KurzRig;
+    const O = OfficeRig;
+    const V = VfxKit;
+    const { clamp, lerp, seg, easeOut, easeIO, easeBack, makeRng } = R;
+    const grainCanvas = R.createGrainCanvas(256, 256);
+    const grainPat = ctx.createPattern(grainCanvas, 'repeat');
+
+    window.__GL_RENDERER = 'KurzRig v2.0 + OfficeRig v1.0 + VfxKit v1.0 + Deterministic 2D Rigid-Body Physics';
+    window.__COVER_TIME = 19.5; // 完整三色等距金字塔 + MECE 三支柱 + 自信骨骼汇报员高光帧！
+
+    const SANS = '"Noto Sans SC", sans-serif';
+    const MONO = '"Space Grotesk", "Noto Sans SC", sans-serif';
+
+    const C = {
+      paper: '#F4EFE6',
+      ink: '#12151C',
+      inkSoft: '#2E3442',
+      muted: '#6B7282',
+      red: '#E63B28',
+      blue: '#1B52D8',
+      yellow: '#FFD233',
+      teal: '#0E9F8B',
+      white: '#FFFDF8',
+      grid: 'rgba(18, 21, 28, 0.065)',
+    };
+
+    // ============ 1. 预烘焙确定性 2D 刚体碰撞物理（24 块职场废话便利贴倾泻堆叠 → 4.97s 老板一句怒问瞬间爆飞！） ============
+    const jargonLabels = [
+      '今天开了3个会', '先汇报下背景', '其实我觉得', '跨部门还要对齐', '上周有个情况',
+      '可能有点复杂', '我补充个细节', '原则上可以', '大方向没问题', '还要再评估下',
+      '说来话长…', '有五个小问题', '先看第一页', '进度大致如此', '这边同步一下',
+      '逻辑是这样的', '稍微铺垫一下', '时间关系简略说', '需求改了两版', '回头拉个群',
+      '目前还在跟进', '大体符合预期', '但有几个点', '最后我想说…'
+    ];
+    const rPhys = makeRng(20261227);
+    const blockCols = [C.white, '#EAE3D4', '#FCE4DF', '#E2EAFA', '#FFF3C4'];
+    const bodies = jargonLabels.map((txt, i) => ({
+      txt,
+      w: Math.min(390, 175 + txt.length * 22),
+      h: 68 + Math.round(rPhys() * 12),
+      col: blockCols[i % blockCols.length],
+      accent: i % 4 === 0 ? C.red : (i % 4 === 1 ? C.blue : (i % 4 === 2 ? C.yellow : C.ink)),
+      spawnT: 0.15 + i * 0.175,
+      x0: 190 + (i % 3) * 320 + (rPhys() - 0.5) * 140,
+      y0: -90 - (i % 3) * 75,
+      vx0: (rPhys() - 0.5) * 260,
+      vy0: 210 + rPhys() * 190,
+      ang0: (rPhys() - 0.5) * 0.55,
+      vang0: (rPhys() - 0.5) * 3.2,
+      blastVx: (rPhys() - 0.5) * 2400,
+      blastVy: -900 - rPhys() * 1400,
+      blastVang: (rPhys() - 0.5) * 14,
+    }));
+
+    const SIM_FPS = 60, SIM_STEPS = 330; // 5.5s
+    const floorY = 1145, wallL = 56, wallR = W - 56;
+    const simState = bodies.map((b) => ({
+      x: b.x0, y: b.y0, vx: b.vx0, vy: b.vy0, ang: b.ang0, vang: b.vang0, active: false,
+    }));
+    const physFrames = [];
+    const dtSim = 1 / SIM_FPS;
+    for (let step = 0; step <= SIM_STEPS; step++) {
+      const ts = step * dtSim;
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i], st = simState[i];
+        if (!st.active && ts >= b.spawnT) st.active = true;
+        if (!st.active) continue;
+        st.vy += 2400 * dtSim;
+        st.x += st.vx * dtSim; st.y += st.vy * dtSim; st.ang += st.vang * dtSim;
+        st.vx *= 0.99; st.vang *= 0.95;
+        const hw = b.w * 0.48, hh = b.h * 0.5;
+        if (st.x - hw < wallL) { st.x = wallL + hw; st.vx = Math.abs(st.vx) * 0.45; }
+        if (st.x + hw > wallR) { st.x = wallR - hw; st.vx = -Math.abs(st.vx) * 0.45; }
+        if (st.y + hh > floorY) {
+          st.y = floorY - hh; st.vy = -Math.abs(st.vy) * 0.25;
+          st.vx *= 0.78; st.ang *= 0.84; st.vang *= 0.65;
+        }
+      }
+      for (let iter = 0; iter < 4; iter++) {
+        for (let i = 0; i < bodies.length; i++) {
+          const a = simState[i], ba = bodies[i]; if (!a.active) continue;
+          for (let j = i + 1; j < bodies.length; j++) {
+            const c = simState[j], bc = bodies[j]; if (!c.active) continue;
+            const dx = c.x - a.x, dy = c.y - a.y;
+            const ox = (ba.w + bc.w) * 0.44 - Math.abs(dx);
+            const oy = (ba.h + bc.h) * 0.47 - Math.abs(dy);
+            if (ox > 0 && oy > 0) {
+              if (oy < ox) {
+                const sgn = dy >= 0 ? 1 : -1;
+                a.y -= sgn * oy * 0.45; c.y += sgn * oy * 0.45;
+                if (a.y + ba.h * 0.5 > floorY) a.y = floorY - ba.h * 0.5;
+                if (c.y + bc.h * 0.5 > floorY) c.y = floorY - bc.h * 0.5;
+              } else {
+                const sgn = dx >= 0 ? 1 : -1;
+                a.x -= sgn * ox * 0.45; c.x += sgn * ox * 0.45;
+              }
+            }
+          }
+        }
+      }
+      physFrames.push(simState.map((s) => ({ x: s.x, y: s.y, ang: s.ang, active: s.active })));
+    }
+
+    // ============ 2. 瑞士国际主义编辑部网格底纸 + 顶部刊头标尺 ============
+    function drawEditorialPaper(actLabel, actNum) {
+      ctx.fillStyle = C.paper;
+      ctx.fillRect(0, 0, W, H);
+
+      // 精细 48px 瑞士点格底纹
+      ctx.strokeStyle = C.grid; ctx.lineWidth = 1.2;
+      for (let x = 48; x < W; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 48; y < H; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+      // 杂志顶眉条（红块序号 + 书籍主题标 + 页码）
+      ctx.fillStyle = C.ink; ctx.fillRect(48, 74, W - 96, 4);
+      ctx.fillStyle = C.red; ctx.fillRect(48, 86, 56, 36);
+      ctx.fillStyle = C.white; ctx.font = `700 22px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(actNum, 76, 105);
+
+      ctx.fillStyle = C.ink; ctx.font = `700 23px ${SANS}`; ctx.textAlign = 'left';
+      ctx.fillText(`金字塔原理 · ${actLabel}`, 120, 105);
+
+      ctx.fillStyle = C.muted; ctx.font = `700 20px ${MONO}`; ctx.textAlign = 'right';
+      ctx.fillText('MCKINSEY CLASSIC / VOX EDITION', W - 52, 105);
+      ctx.fillStyle = 'rgba(18,21,28,0.22)'; ctx.fillRect(48, 134, W - 96, 1.5);
+    }
+
+    // 3D 等距精致立体金字塔层级块（顶面/左亮面/右暗面 + 粗黑瑞士描边！）
+    function drawIsoBlock(cx, cy, topW, botW, h, colFront, colSide, colTop, label, subLabel) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      const skew = 22;
+      // 柔和地面斜影
+      ctx.fillStyle = 'rgba(18, 21, 28, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(-botW / 2 + 12, h / 2 + 14); ctx.lineTo(botW / 2 + 24, h / 2 + 14);
+      ctx.lineTo(topW / 2 + 24, -h / 2 + 10); ctx.lineTo(-topW / 2 + 12, -h / 2 + 10);
+      ctx.closePath(); ctx.fill();
+
+      // 正面梯形
+      ctx.fillStyle = colFront; ctx.strokeStyle = C.ink; ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-topW / 2, -h / 2); ctx.lineTo(topW / 2, -h / 2);
+      ctx.lineTo(botW / 2, h / 2); ctx.lineTo(-botW / 2, h / 2);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      // 右侧立体暗面
+      ctx.fillStyle = colSide;
+      ctx.beginPath();
+      ctx.moveTo(topW / 2, -h / 2); ctx.lineTo(topW / 2 + skew, -h / 2 - skew * 0.65);
+      ctx.lineTo(botW / 2 + skew, h / 2 - skew * 0.65); ctx.lineTo(botW / 2, h / 2);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      // 顶面亮面
+      if (topW > 8) {
+        ctx.fillStyle = colTop;
+        ctx.beginPath();
+        ctx.moveTo(-topW / 2, -h / 2); ctx.lineTo(-topW / 2 + skew, -h / 2 - skew * 0.65);
+        ctx.lineTo(topW / 2 + skew, -h / 2 - skew * 0.65); ctx.lineTo(topW / 2, -h / 2);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+
+      if (label) {
+        ctx.fillStyle = C.white; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = `900 ${subLabel ? 36 : 40}px ${SANS}`;
+        ctx.fillText(label, 0, subLabel ? -14 : 4);
+        if (subLabel) {
+          ctx.fillStyle = 'rgba(255, 253, 248, 0.90)'; ctx.font = `700 22px ${SANS}`;
+          ctx.fillText(subLabel, 0, 24);
+        }
+      }
+      ctx.restore();
+    }
+
+    // ============ ACT 0 (0.0 - 6.763s): 5分钟废话便利贴物理倾泻 × 慌乱员工 vs 抬腕看表怒问老板 ============
+    function drawAct0(t) {
+      const blastT = L.l02.start; // 4.974s 老板一记灵魂发问瞬间震飞所有废话！
+      const blastDt = Math.max(0, t - blastT);
+      const shake = blastDt > 0 && blastDt < 0.36 ? (1 - blastDt / 0.36) * 14 : 0;
+
+      ctx.save();
+      ctx.translate(Math.sin(t * 95) * shake, Math.cos(t * 82) * shake);
+      drawEditorialPaper('职场汇报修罗场', '01');
+
+      // 顶部动态 5 分钟计时器（00:00 → 05:00 越跑越红！）
+      const minP = clamp(t / 4.75);
+      const totalSec = Math.round(minP * 300);
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const ss = String(totalSec % 60).padStart(2, '0');
+      ctx.save();
+      ctx.fillStyle = minP > 0.7 ? C.red : C.ink;
+      ctx.beginPath(); ctx.roundRect(72, 168, 290, 74, 12); ctx.fill();
+      ctx.fillStyle = C.white; ctx.font = `700 40px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(`⏱ ${mm}:${ss}`, 217, 206);
+      ctx.fillStyle = C.inkSoft; ctx.font = `700 28px ${SANS}`; ctx.textAlign = 'left';
+      ctx.fillText('漫无边际地铺垫背景中…', 385, 206);
+      ctx.restore();
+
+      // 24 块 2D 刚体碰撞废话便利贴（4.97s 前真实重力坍塌堆叠，4.97s 轰然四散爆飞！）
+      const snapIdx = Math.min(SIM_STEPS, Math.floor(Math.min(t, blastT) * SIM_FPS));
+      const snap = physFrames[snapIdx];
+      bodies.forEach((b, i) => {
+        const st = snap[i];
+        if (!st.active) return;
+        let bx = st.x, by = st.y, bang = st.ang, ba = 1.0;
+        if (blastDt > 0) {
+          bx += b.blastVx * blastDt;
+          by += b.blastVy * blastDt + 2400 * blastDt * blastDt;
+          bang += b.blastVang * blastDt;
+          ba = clamp(1 - blastDt * 1.35);
+        }
+        if (ba <= 0.02) return;
+        ctx.save();
+        ctx.globalAlpha = ba;
+        ctx.translate(bx, by); ctx.rotate(bang);
+        // 瑞士硬边立体阴影便利贴
+        ctx.fillStyle = C.ink; ctx.beginPath(); ctx.roundRect(-b.w / 2 + 6, -b.h / 2 + 6, b.w, b.h, 8); ctx.fill();
+        ctx.fillStyle = b.col; ctx.strokeStyle = C.ink; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(-b.w / 2, -b.h / 2, b.w, b.h, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = b.accent; ctx.fillRect(-b.w / 2 + 3, -b.h / 2 + 3, 12, b.h - 6);
+        ctx.fillStyle = C.ink; ctx.font = `700 28px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(b.txt, 6, 1);
+        ctx.restore();
+      });
+
+      // 会议室地板线 + 真实双人职场骨骼戏剧演出（左：冒汗狂挥手员工 / 右：皱眉抬腕看表老板！）
+      ctx.fillStyle = C.ink; ctx.fillRect(48, 1615, W - 96, 6);
+      // 简约会议桌中景
+      ctx.fillStyle = '#E5DCCB'; ctx.strokeStyle = C.ink; ctx.lineWidth = 3.5;
+      ctx.fillRect(410, 1460, 260, 22); ctx.strokeRect(410, 1460, 260, 22);
+      ctx.fillStyle = C.ink; ctx.fillRect(445, 1482, 12, 133); ctx.fillRect(623, 1482, 12, 133);
+
+      // 左侧慌乱汇报员
+      O.drawOfficeChar(ctx, 275, 1615, 2.35, t, {
+        role: 'presenter', dir: 1, action: 'ramble_panic',
+      });
+      // 右侧不耐烦看表老板 → 4.97s 举手喊停发问！
+      O.drawOfficeChar(ctx, 815, 1615, 2.38, t, {
+        role: 'boss', dir: -1, action: t < blastT ? 'watch_frown' : 'halt_question',
+      });
+
+      // 4.97s 灵魂暴击超大红黑对话框 + 冲击波！
+      if (blastDt > 0) {
+        const bp = easeBack(seg(t, blastT, blastT + 0.42));
+        V.drawShockwaveBurst(ctx, W / 2, 760, seg(t, blastT, blastT + 0.9), '230, 59, 40', '255, 210, 51', 20, 420);
+        ctx.save();
+        ctx.translate(W / 2, 745); ctx.scale(clamp(bp, 0.2, 1.08), clamp(bp, 0.2, 1.08));
+        ctx.fillStyle = C.ink; ctx.beginPath(); ctx.roundRect(-410 + 14, -145 + 14, 820, 290, 24); ctx.fill();
+        ctx.fillStyle = C.red; ctx.strokeStyle = C.ink; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.roundRect(-410, -145, 820, 290, 24); ctx.fill(); ctx.stroke();
+        // 指向老板的对话尖尾
+        ctx.beginPath(); ctx.moveTo(160, 142); ctx.lineTo(255, 215); ctx.lineTo(245, 142); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = C.yellow; ctx.font = `900 32px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('老板打断你问：', 0, -72);
+        ctx.fillStyle = C.white; ctx.font = `900 72px ${SANS}`;
+        ctx.fillText('“所以，你到底', 0, 8);
+        ctx.fillText('想说什么？”', 0, 92);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // ============ ACT 1 (6.763 - 14.807s): 麦肯锡四条铁律 × 第一：结论先行（立体金字塔升起 + 执棒骨骼讲师！） ============
+    function drawAct1(t) {
+      drawEditorialPaper('铁律 01 · 结论先行', '02');
+      const dt = Math.max(0, t - S[1]);
+
+      // 顶部醒目书名条 + Vox 荧光笔划痕特效！
+      const hiP = easeIO(seg(t, S[1] + 0.35, S[1] + 1.25));
+      O.drawVoxHighlighter(ctx, 290, 208, 495, 58, hiP, 'rgba(255, 210, 51, 0.85)');
+      ctx.fillStyle = C.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `900 58px ${SANS}`;
+      ctx.fillText('麦肯锡《金字塔原理》', W / 2, 236);
+      ctx.fillStyle = C.muted; ctx.font = `700 28px ${SANS}`;
+      ctx.fillText('芭芭拉·明托 50 年经典 · 四条铁律', W / 2, 304);
+
+      // 3D 等距金字塔由下而上弹性组装，11.07s 时塔尖「结论先行」爆亮放大并由讲师指挥棒点中！
+      const pBase = easeBack(seg(t, S[1] + 0.5, S[1] + 1.15));
+      const pMid  = easeBack(seg(t, S[1] + 0.9, S[1] + 1.55));
+      const pTop  = easeBack(seg(t, S[1] + 1.3, S[1] + 1.95));
+      const apexHit = easeOut(seg(t, L.l04.start, L.l04.start + 0.55));
+
+      const pyrX = 595, pyrBaseY = 1045;
+      if (pBase > 0.01) {
+        ctx.save(); ctx.globalAlpha = clamp(pBase);
+        drawIsoBlock(pyrX, pyrBaseY + (1 - pBase) * 90, 500, 620, 155, '#2E3A52', '#1B2230', '#4A5A78', '事实 · 数据 · 细节支撑', '底层论据');
+        ctx.restore();
+      }
+      if (pMid > 0.01) {
+        ctx.save(); ctx.globalAlpha = clamp(pMid);
+        drawIsoBlock(pyrX, pyrBaseY - 178 + (1 - pMid) * 90, 320, 465, 155, C.blue, '#113796', '#467AF2', '三大核心论点支柱', '归类分组');
+        ctx.restore();
+      }
+      if (pTop > 0.01) {
+        const scApex = 1 + apexHit * 0.14;
+        ctx.save(); ctx.globalAlpha = clamp(pTop);
+        ctx.translate(pyrX, pyrBaseY - 372 + (1 - pTop) * 90 - apexHit * 24);
+        ctx.scale(scApex, scApex);
+        drawIsoBlock(0, 0, 18, 285, 195, C.red, '#9E2115', '#FF6454', '核心结论', '前 10 秒先说');
+        ctx.restore();
+        if (apexHit > 0.05) {
+          V.drawShockwaveBurst(ctx, pyrX, pyrBaseY - 410, seg(t, L.l04.start, L.l04.start + 0.95), '230, 59, 40', '255, 210, 51', 16, 215);
+        }
+      }
+
+      // 11.07s 右上弹出「前 10 秒倒计时」极简红白瑞士秒表！
+      const swP = easeBack(seg(t, L.l04.start + 0.3, L.l04.start + 0.85));
+      if (swP > 0.01) {
+        const secLeft = Math.max(0, 10 - Math.floor(seg(t, L.l04.start + 0.5, L.l04.end) * 10));
+        ctx.save(); ctx.translate(875, 465); ctx.scale(clamp(swP), clamp(swP));
+        ctx.fillStyle = C.white; ctx.strokeStyle = C.ink; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(0, 0, 96, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = C.red; ctx.lineWidth = 10;
+        ctx.beginPath(); ctx.arc(0, 0, 80, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (secLeft / 10)); ctx.stroke();
+        ctx.fillStyle = C.red; ctx.font = `900 54px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(`${secLeft}s`, 0, -4);
+        ctx.fillStyle = C.ink; ctx.font = `700 20px ${SANS}`; ctx.fillText('先抛结论', 0, 38);
+        ctx.restore();
+      }
+
+      // 左下前景：自信执棒的汇报讲师（红头伸缩指挥棒直指塔尖！）+ 弹性红章「第一 · 结论先行」
+      ctx.fillStyle = C.ink; ctx.fillRect(48, 1595, W - 96, 5);
+      O.drawOfficeChar(ctx, 215, 1595, 2.45, t, {
+        role: 'presenter', dir: 1, action: 'pointer_present',
+      });
+      O.drawSwissStamp(ctx, 760, 1425, '第一 · 结论先行', C.red, seg(t, L.l04.start + 0.25, L.l04.start + 0.95), -0.09);
+    }
+
+    // ============ ACT 2 (14.807 - 21.607s): 以上统下 × 归类分组 MECE 不重不漏（磁吸归位 + 骨骼指挥分拣！） ============
+    function drawAct2(t) {
+      drawEditorialPaper('铁律 02 & 03 · 归类分组 MECE', '03');
+      const snapP = easeIO(seg(t, L.l05.start + 0.55, L.l06.start + 1.1));
+
+      // 顶部 MECE 精密三扇区无缝咬合齿轮圆盘（互不重叠 · 完全穷尽！）
+      const mx = W / 2, my = 475, mr = 215;
+      const rotBase = t * 0.45;
+      const gap = lerp(38, 0, easeBack(seg(t, L.l05.start + 0.6, L.l05.end)));
+      const sectors = [
+        { a0: -Math.PI / 2, a1: Math.PI / 6, col: C.red, lbl: '支柱 A' },
+        { a0: Math.PI / 6, a1: Math.PI * 5 / 6, col: C.blue, lbl: '支柱 B' },
+        { a0: Math.PI * 5 / 6, a1: Math.PI * 3 / 2, col: C.teal, lbl: '支柱 C' },
+      ];
+      sectors.forEach((sc, idx) => {
+        const midA = (sc.a0 + sc.a1) * 0.5 + rotBase;
+        const ox = Math.cos(midA) * gap, oy = Math.sin(midA) * gap;
+        ctx.save(); ctx.translate(mx + ox, my + oy);
+        ctx.fillStyle = sc.col; ctx.strokeStyle = C.ink; ctx.lineWidth = 4.5;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, mr, sc.a0 + rotBase, sc.a1 + rotBase); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        const tx = Math.cos(midA) * (mr * 0.62), ty = Math.sin(midA) * (mr * 0.62);
+        ctx.fillStyle = C.white; ctx.font = `900 32px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(sc.lbl, tx, ty);
+        ctx.restore();
+      });
+      // 中央「MECE」白芯枢纽圆 + 咬合火花！
+      ctx.fillStyle = C.white; ctx.strokeStyle = C.ink; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(mx, my, 82, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = C.ink; ctx.font = `900 36px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('MECE', mx, my - 10);
+      ctx.fillStyle = C.red; ctx.font = `700 22px ${SANS}`; ctx.fillText('不重不漏', mx, my + 24);
+      V.drawShockwaveBurst(ctx, mx, my, seg(t, L.l05.end - 0.15, L.l05.end + 0.8), '27, 82, 216', '255, 210, 51', 16, 290);
+
+      // 中景：9 块散乱信息碎片被磁吸归入三大支柱柱卡（大脑 1 秒记住！）
+      const pillars = [
+        { x: 210, col: C.red, title: '01 进度风险', items: ['接口延期', '测试排期', '版本窗口'] },
+        { x: 540, col: C.blue, title: '02 资源缺口', items: ['人力支援', '算力预算', '外部审批'] },
+        { x: 870, col: C.teal, title: '03 应对方案', items: ['缩减非核心', '并行联调', '周三交付'] },
+      ];
+      pillars.forEach((pl, pi) => {
+        ctx.save();
+        ctx.fillStyle = C.white; ctx.strokeStyle = C.ink; ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.roundRect(pl.x - 142, 770, 284, 415, 16); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = pl.col; ctx.beginPath(); ctx.roundRect(pl.x - 142, 770, 284, 68, [16, 16, 0, 0]); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = C.white; ctx.font = `900 28px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(pl.title, pl.x, 805);
+
+        pl.items.forEach((it, ii) => {
+          const seed = pi * 3 + ii;
+          const sx = 180 + ((seed * 317) % 720), sy = 760 + ((seed * 193) % 450);
+          const tx = pl.x, ty = 898 + ii * 94;
+          const ip = easeBack(seg(snapP, seed * 0.06, seed * 0.06 + 0.42));
+          const cx = lerp(sx, tx, ip), cy = lerp(sy, ty, ip);
+          const rot = lerp(((seed % 2 === 0 ? 1 : -1) * 0.32), 0, ip);
+          ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot);
+          ctx.fillStyle = '#F7F3EA'; ctx.strokeStyle = pl.col; ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.roundRect(-118, -32, 236, 64, 10); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = C.ink; ctx.font = `700 26px ${SANS}`; ctx.fillText(it, 0, 1);
+          ctx.restore();
+        });
+        ctx.restore();
+      });
+
+      // 底部：汇报员工双手左右指挥分拣 + 弹性印章「大脑 1 秒记住」
+      ctx.fillStyle = C.ink; ctx.fillRect(48, 1605, W - 96, 5);
+      O.drawOfficeChar(ctx, 540, 1605, 2.15, t, {
+        role: 'presenter', dir: 1, action: 'sort_pillars',
+      });
+      O.drawSwissStamp(ctx, 845, 1410, '大脑 1 秒记住', C.teal, seg(t, L.l06.start + 0.8, L.l06.start + 1.5), 0.10);
+    }
+
+    // ============ ACT 3 (21.607 - 33.963s): 错误汇报直接打叉 → 3点一击必杀 + 老板亮灯泡竖拇指 → 终章金句！ ============
+    function drawAct3(t) {
+      drawEditorialPaper('实战反转 · 一句定胜负', '04');
+      const winP = easeIO(seg(t, L.l08.start - 0.15, L.l08.start + 0.45));
+      const finalP = easeIO(seg(t, L.l09.start - 0.15, L.l09.start + 0.65));
+
+      // ---------- 3A (21.6 - 24.68s): 错误流水账汇报卡 → 红叉一刀斩断！ ----------
+      if (winP < 0.99) {
+        ctx.save(); ctx.globalAlpha = 1 - winP;
+        ctx.fillStyle = '#EAE2D3'; ctx.strokeStyle = C.ink; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.roundRect(92, 245, W - 184, 340, 20); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = C.muted; ctx.font = `700 28px ${SANS}`; ctx.textAlign = 'center';
+        ctx.fillText('✕  流水账式低效汇报', W / 2, 310);
+        ctx.fillStyle = C.inkSoft; ctx.font = `700 40px ${SANS}`;
+        ctx.fillText('“今天开了 3 个会，', W / 2, 395);
+        ctx.fillText('发现了 5 个问题，然后…”', W / 2, 465);
+
+        // 红笔狠狠划掉 + 「拒绝铺垫」红章砸下！
+        const slashP = easeOut(seg(t, L.l07.start + 1.1, L.l07.start + 1.55));
+        if (slashP > 0.01) {
+          ctx.strokeStyle = C.red; ctx.lineWidth = 14; ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(140, 290); ctx.lineTo(lerp(140, W - 140, slashP), lerp(290, 540, slashP));
+          ctx.stroke();
+        }
+        O.drawSwissStamp(ctx, W / 2, 415, '✕  拒绝铺垫', C.red, seg(t, L.l07.start + 1.4, L.l07.start + 1.95), -0.14);
+        ctx.restore();
+      }
+
+      // ---------- 3B (24.68 - 28.76s): 金字塔实战三步必杀卡 + 老板豁然开朗竖大拇指批准！ ----------
+      if (winP > 0.01 && finalP < 0.99) {
+        ctx.save(); ctx.globalAlpha = winP * (1 - finalP);
+        const cards = [
+          { t0: 24.75, tag: '01 先抛结论', txt: '方案推迟两天上线', col: C.red },
+          { t0: 25.85, tag: '02 归类原因', txt: '原因归为三点核心', col: C.blue },
+          { t0: 26.95, tag: '03 明确行动', txt: '需要您拍板一项决策', col: C.teal },
+        ];
+        cards.forEach((cd, i) => {
+          const cp = easeBack(seg(t, cd.t0, cd.t0 + 0.45));
+          if (cp <= 0.01) return;
+          const cy = 265 + i * 205 + (1 - cp) * 35;
+          ctx.save(); ctx.globalAlpha = winP * (1 - finalP) * clamp(cp);
+          ctx.fillStyle = C.ink; ctx.beginPath(); ctx.roundRect(96 + 10, cy + 10, W - 192, 162, 18); ctx.fill();
+          ctx.fillStyle = C.white; ctx.strokeStyle = C.ink; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.roundRect(96, cy, W - 192, 162, 18); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = cd.col; ctx.beginPath(); ctx.roundRect(96, cy, 240, 162, [18, 0, 0, 18]); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = C.white; ctx.font = `900 32px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(cd.tag, 216, cy + 82);
+          ctx.fillStyle = C.ink; ctx.font = `900 44px ${SANS}`; ctx.textAlign = 'left';
+          ctx.fillText(cd.txt, 372, cy + 82);
+          ctx.restore();
+          V.drawShockwaveBurst(ctx, 216, cy + 82, seg(t, cd.t0 + 0.05, cd.t0 + 0.65), '255, 210, 51', '14, 159, 139', 10, 95);
+        });
+
+        // 绿色大章「✓ 批准执行」！
+        O.drawSwissStamp(ctx, 795, 965, '✓  批准执行', C.teal, seg(t, 27.35, 28.05), -0.10);
+        ctx.restore();
+      }
+
+      // ---------- 3C (28.76 - 33.96s): 终章瑞士海报金句 + Vox 荧光笔重划 + 经典落款！ ----------
+      if (finalP > 0.01) {
+        ctx.save(); ctx.globalAlpha = finalP;
+        const q1 = easeOut(seg(t, L.l09.start, L.l09.start + 0.75));
+        const q2 = easeOut(seg(t, L.l09.start + 0.85, L.l09.start + 1.55));
+        const hiF = easeIO(seg(t, L.l09.start + 1.35, L.l09.start + 2.25));
+
+        // 巨大黄底高亮句
+        O.drawVoxHighlighter(ctx, 188, 562, 704, 92, hiF, 'rgba(255, 210, 51, 0.92)');
+
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = C.red; ctx.font = `900 30px ${MONO}`;
+        ctx.fillText('THE PYRAMID PRINCIPLE', W / 2, 335);
+
+        if (q1 > 0.01) {
+          ctx.globalAlpha = finalP * q1;
+          ctx.fillStyle = C.ink; ctx.font = `900 74px ${SANS}`;
+          ctx.fillText('思路清的人，', W / 2, 465 + (1 - q1) * 24);
+        }
+        if (q2 > 0.01) {
+          ctx.globalAlpha = finalP * q2;
+          ctx.fillStyle = C.ink; ctx.font = `900 78px ${SANS}`;
+          ctx.fillText('开口第一句，就赢了一半。', W / 2, 608 + (1 - q2) * 24);
+          ctx.fillStyle = C.inkSoft; ctx.font = `700 32px ${SANS}`;
+          ctx.fillText('《金字塔原理》 · 芭芭拉·明托 著', W / 2, 745);
+        }
+        // 压轴大金字塔徽章印章 + 星芒闪辉
+        O.drawSwissStamp(ctx, W / 2, 885, '结论先行 · 以上统下', C.red, seg(t, 31.1, 31.95), -0.04);
+        V.drawShockwaveBurst(ctx, W / 2, 885, seg(t, 31.2, 32.2), '230, 59, 40', '255, 210, 51', 18, 225);
+        V.drawSparkleStar(ctx, 200, 558, 16 * hiF * (0.6 + 0.4 * Math.sin(t * 5)), 'rgba(230, 59, 40, 0.78)', t);
+        V.drawSparkleStar(ctx, 885, 625, 14 * hiF * (0.6 + 0.4 * Math.cos(t * 4.5)), 'rgba(27, 82, 216, 0.75)', -t);
+        ctx.restore();
+      }
+
+      // 底部一镜到底双人职场大结局：左员工自信三点陈述 ↔ 右老板豁然开朗亮灯泡竖大拇指！
+      ctx.fillStyle = C.ink; ctx.fillRect(48, 1615, W - 96, 6);
+      O.drawOfficeChar(ctx, 295, 1615, 2.38, t, {
+        role: 'presenter', dir: 1, action: t < L.l08.start ? 'ramble_panic' : 'confident_pitch',
+      });
+      O.drawOfficeChar(ctx, 795, 1615, 2.40, t, {
+        role: 'boss', dir: -1, action: t < L.l08.start + 0.5 ? 'watch_frown' : 'approve_nod',
+      });
+    }
+
+    // ============ 底部瑞士编辑部黑底白字双行字幕（终章金句出现时自动隐退！） ============
+    function drawSubtitle(t) {
+      if (t >= L.l09.start - 0.12) return;
+      const ln = tl.lines.find((x) => t >= x.start - 0.05 && t <= x.end + 0.14);
+      if (!ln) return;
+      const a = Math.min(easeOut(seg(t, ln.start - 0.05, ln.start + 0.16)), 1 - seg(t, ln.end - 0.05, ln.end + 0.14));
+      if (a <= 0.01) return;
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.font = `700 36px ${SANS}`;
+      const maxW = W - 140;
+      let lines = [];
+      if (ctx.measureText(ln.text).width <= maxW) lines = [ln.text];
+      else {
+        const mid = Math.floor(ln.text.length / 2);
+        let cut = -1, bestD = 999;
+        for (let i = 3; i < ln.text.length - 3; i++) {
+          if ('，、；。：？！'.includes(ln.text[i])) {
+            const d = Math.abs(i - mid); if (d < bestD) { bestD = d; cut = i + 1; }
+          }
+        }
+        if (cut < 0) cut = mid;
+        lines = [ln.text.slice(0, cut).trim(), ln.text.slice(cut).trim()];
+      }
+      const lh = 50, bh = lines.length * lh + 32;
+      const bw = Math.min(maxW + 64, Math.max(...lines.map((s) => ctx.measureText(s).width)) + 78);
+      const y = H - 145;
+      ctx.fillStyle = C.red; ctx.beginPath(); ctx.roundRect((W - bw) / 2 + 8, y - bh / 2 + 8, bw, bh, 16); ctx.fill();
+      ctx.fillStyle = C.ink; ctx.beginPath(); ctx.roundRect((W - bw) / 2, y - bh / 2, bw, bh, 16); ctx.fill();
+      ctx.fillStyle = C.white; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      lines.forEach((s, i) => ctx.fillText(s, W / 2, y - ((lines.length - 1) * lh) / 2 + i * lh + 1));
+      ctx.restore();
+    }
+
+    const acts = [drawAct0, drawAct1, drawAct2, drawAct3];
+    const starts = [S[0], S[1], S[2], S[3]];
+
+    window.renderFrame = (t) => {
+      ctx.save();
+      ctx.clearRect(0, 0, W, H);
+      let idx = 0;
+      for (let i = starts.length - 1; i >= 0; i--) { if (t >= starts[i]) { idx = i; break; } }
+      if (idx > 0 && t < starts[idx] + 0.34) {
+        const tp = easeIO((t - starts[idx]) / 0.34);
+        acts[idx - 1](t);
+        ctx.save(); ctx.globalAlpha = tp; acts[idx](t); ctx.restore();
+      } else {
+        acts[idx](t);
+      }
+      ctx.fillStyle = grainPat; ctx.fillRect(0, 0, W, H);
+      drawSubtitle(t);
+      ctx.restore();
+    };
+
+    window.renderFrame(0);
+    window.__BOOK_READY = true;
+  } catch (err) {
+    window.__BOOK_ERR = String(err && err.stack || err);
+    console.error(err);
+  }
+})();
+</script>
+</body>
+</html>

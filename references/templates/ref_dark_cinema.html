@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BookCinema V5 · 02 原子习惯（暗黑科幻多关节骨骼 × Blender 5.3 光追 3D 融合大片）</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5/900.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5/700.css">
+<style>html,body{margin:0;background:#03050a;overflow:hidden}</style>
+<script src="../engine/kurz_rig.js"></script>
+<script src="../engine/vfx_kit.js"></script>
+<script src="../engine/atomic_rig.js"></script>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+(async () => {
+  try {
+    const tlRes = await fetch('/自研四风格标杆/audio/02-atomic/timeline.json');
+    const tl = await tlRes.json();
+    const W = 1920, H = 1080;
+    const S = tl.scene_starts;
+    const L = Object.fromEntries(tl.lines.map((x) => [x.id, x]));
+
+    const canvas = document.getElementById('stage');
+    canvas.width = W; canvas.height = H;
+    if (!location.search.includes('render=1')) {
+      canvas.style.maxWidth = '100vw'; canvas.style.maxHeight = '100vh';
+      canvas.style.display = 'block'; canvas.style.margin = '0 auto';
+    }
+    const ctx = canvas.getContext('2d');
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+
+    const R = KurzRig;
+    const A = AtomicRig;
+    const V = VfxKit;
+    const { clamp, lerp, seg, easeOut, easeIO, easeBack, makeRng } = R;
+    const grainCanvas = R.createGrainCanvas(256, 256);
+    const grainPat = ctx.createPattern(grainCanvas, 'repeat');
+
+    window.__GL_RENDERER = 'KurzRig v2.0 + AtomicRig v1.0 + VfxKit v1.0 + Blender 5.3 Cycles OptiX Ray-Traced 3D Hybrid';
+    window.__COVER_TIME = 18.4; // 0℃ 真光追 64 冰晶炸裂 + 金光冲击波封面高光帧！
+
+    const SERIF = '"Noto Serif SC", serif';
+    const SANS = '"Noto Sans SC", sans-serif';
+    const MONO = '"Space Grotesk", "Noto Sans SC", sans-serif';
+
+    // 低内存 8 帧 LRU 缓存加载 Blender 5.3 Cycles OptiX 真实光追 3D 序列帧（零爆内存、零掉帧！）
+    const plateCache = new Map();
+    async function loadBlenderFrame(frameIdx) {
+      const f = Math.max(0, Math.min(1152, Math.round(frameIdx)));
+      if (plateCache.has(f)) return plateCache.get(f);
+      const url = `/自研四风格V2/blender/frames_atomic/f_${String(f).padStart(4, '0')}.jpg`;
+      const img = await new Promise((res) => {
+        const im = new Image();
+        im.onload = () => res(im);
+        im.onerror = () => res(null);
+        im.src = url;
+      });
+      if (plateCache.size >= 8) {
+        const oldest = plateCache.keys().next().value;
+        plateCache.delete(oldest);
+      }
+      plateCache.set(f, img);
+      return img;
+    }
+
+    // 将 1920x804 光追 3D 画面无硬边柔合进 1920x1080 暗黑宇宙画布（加柔焦辉光 + 边缘黑曜石羽化！）
+    function drawSeamlessBlenderPlate(img, yTop = 138, alpha = 1.0, glowBoost = 0.25) {
+      if (!img || alpha <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(img, 0, yTop, 1920, 804);
+      if (glowBoost > 0.01) {
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = alpha * glowBoost;
+        ctx.drawImage(img, -8, yTop - 4, 1936, 812);
+      }
+      ctx.restore();
+
+      // 上下柔和黑曜石羽化，彻底消除传统 2.39:1 死板黑边硬切感！
+      const topF = ctx.createLinearGradient(0, yTop, 0, yTop + 110);
+      topF.addColorStop(0, '#03050a'); topF.addColorStop(1, 'rgba(3, 5, 10, 0)');
+      ctx.fillStyle = topF; ctx.fillRect(0, yTop - 2, W, 112);
+
+      const botF = ctx.createLinearGradient(0, yTop + 804 - 115, 0, yTop + 806);
+      botF.addColorStop(0, 'rgba(3, 5, 10, 0)'); botF.addColorStop(1, '#03050a');
+      ctx.fillStyle = botF; ctx.fillRect(0, yTop + 804 - 115, W, 120);
+    }
+
+    // 确定性科幻悬浮能流微粒
+    const rng = makeRng(101365);
+    const sparks = Array.from({ length: 64 }, () => ({
+      x: rng() * W, y: rng() * H, r: 1.5 + rng() * 3.8,
+      vx: (rng() - 0.5) * 32, vy: -18 - rng() * 44, ph: rng() * 6.28,
+      isGold: rng() > 0.45,
+    }));
+
+    function drawSciFiMotes(t, goldRatio = 0.55, alpha = 0.72) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      sparks.forEach((p, idx) => {
+        const mx = ((p.x + t * p.vx) % W + W) % W;
+        const my = ((p.y + t * p.vy) % H + H) % H;
+        const a = (0.25 + 0.75 * Math.abs(Math.sin(t * 2.4 + p.ph))) * alpha;
+        const isG = (idx / sparks.length) < goldRatio;
+        ctx.fillStyle = isG ? `rgba(255, 212, 118, ${a.toFixed(3)})` : `rgba(110, 224, 255, ${a.toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(mx, my, p.r, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // 深空透视科技地板网格（为纯代码人物场景提供强烈 3D 空间纵深！）
+    function drawCyberGridFloor(yHoriz, t, colRgba = 'rgba(84, 198, 255, 0.16)') {
+      ctx.save();
+      const fg = ctx.createLinearGradient(0, yHoriz, 0, H);
+      fg.addColorStop(0, '#07111f'); fg.addColorStop(1, '#020408');
+      ctx.fillStyle = fg; ctx.fillRect(0, yHoriz, W, H - yHoriz);
+
+      ctx.strokeStyle = colRgba; ctx.lineWidth = 1.6;
+      const vpX = W * 0.5, vpY = yHoriz - 120;
+      for (let i = -12; i <= 12; i++) {
+        ctx.beginPath();
+        ctx.moveTo(vpX + i * 70, yHoriz);
+        ctx.lineTo(vpX + i * 280, H);
+        ctx.stroke();
+      }
+      for (let r = 0; r < 9; r++) {
+        const u = ((r / 9) + (t * 0.16)) % 1;
+        const y = lerp(yHoriz, H, u * u);
+        ctx.globalAlpha = u * 0.7;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // ============ ACT 0 (0.0 - 9.179s): 咬牙坚持 21 天 · 早起/读书/跑步三仓骨骼表演 · 现实曲线纹丝不动 ============
+    function drawAct0(t) {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#040812'); bg.addColorStop(0.55, '#0a1628'); bg.addColorStop(1, '#04070e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+      drawCyberGridFloor(790, t, 'rgba(92, 206, 255, 0.18)');
+      R.drawGodRays(ctx, 960, -40, 7, 1180, 1.35, 1.57, 'rgba(96, 212, 255, 0.12)', t);
+
+      // 5.15s 从「21天全息打卡环」丝滑展开成「早起 / 读书 / 跑步」三大独立发光习惯实验舱！
+      const triP = easeIO(seg(t, L.l02.start - 0.25, L.l02.start + 0.55));
+
+      // ---------- 0A (0.0 - 5.2s): 21 天打卡全息光环 + 主角逐日抬手打卡 ----------
+      if (triP < 0.99) {
+        ctx.save();
+        ctx.globalAlpha = 1 - triP;
+        const dayF = lerp(1, 21, easeIO(seg(t, 0.6, 4.9)));
+        const dayInt = Math.min(21, Math.max(1, Math.floor(dayF)));
+
+        // 中央巨大 21 日全息光环阵列
+        const cx = 1110, cy = 465, rad = 248;
+        ctx.strokeStyle = 'rgba(104, 218, 255, 0.22)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(cx, cy, rad + 36, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, rad - 36, 0, Math.PI * 2); ctx.stroke();
+
+        for (let d = 0; d < 21; d++) {
+          const ang = -Math.PI / 2 + (d / 21) * Math.PI * 2;
+          const lit = d < dayInt;
+          const dx = cx + Math.cos(ang) * rad, dy = cy + Math.sin(ang) * rad;
+          ctx.save(); ctx.translate(dx, dy); ctx.rotate(ang + Math.PI / 2);
+          ctx.fillStyle = lit ? '#ffd25a' : 'rgba(72, 110, 148, 0.35)';
+          if (lit) { ctx.shadowColor = '#ffb838'; ctx.shadowBlur = 14; }
+          ctx.beginPath(); ctx.roundRect(-14, -18, 28, 36, 6); ctx.fill();
+          ctx.restore();
+        }
+        // 环心天数读数
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#92d8ff'; ctx.font = `700 24px ${MONO}`;
+        ctx.fillText('HABIT STREAK', cx, cy - 58);
+        ctx.fillStyle = '#fff5dc'; ctx.font = `900 94px ${MONO}`;
+        ctx.fillText(`DAY ${String(dayInt).padStart(2, '0')}`, cx, cy + 8);
+        ctx.fillStyle = '#ffd25a'; ctx.font = `700 26px ${SANS}`;
+        ctx.fillText('咬牙坚持 · 第 ' + dayInt + ' / 21 天', cx, cy + 78);
+
+        // 左侧片名卡 + 真实骨骼主角站立打卡！
+        const tiIn = easeOut(seg(t, 0.2, 1.1));
+        ctx.save(); ctx.globalAlpha = (1 - triP) * tiIn;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#6ee2ff'; ctx.font = `700 24px ${MONO}`;
+        ctx.fillText('ATOMIC HABITS · 詹姆斯·克利尔', 120, 175);
+        ctx.fillStyle = '#fff8e6'; ctx.font = `900 84px ${SERIF}`;
+        ctx.fillText('原子习惯', 116, 258);
+        ctx.fillStyle = '#ffd25a'; ctx.fillRect(120, 314, 148, 5);
+        ctx.restore();
+
+        // 主角站立抬手点击全息打卡环！
+        A.drawModernHero(ctx, 640, 835, 2.25, t, {
+          dir: 1, action: 'check_days', rimCol: 'rgba(255, 214, 108, 0.90)', accentCol: '#ffd25a',
+        });
+        // 指尖点击全息打卡波纹
+        const tapP = (t * 1.6) % 1;
+        V.drawShockwaveBurst(ctx, 765, 575, tapP, '255, 212, 102', '128, 232, 255', 8, 58);
+        ctx.restore();
+      }
+
+      // ---------- 0B (5.2 - 9.18s): 三大发光习惯舱（早起伸懒腰 / 伏案读书 / 全速跑步）+ 底部「纹丝不动」红线！ ----------
+      if (triP > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = triP;
+        const pods = [
+          { t0: 5.25, x: 360, title: '06:00 早起', sub: '准时离开被窝', col: '#ffd25a', action: 'wakeup' },
+          { t0: 5.85, x: 960, title: '深度读书', sub: '每天专注 30 分钟', col: '#5ce1e6', action: 'read' },
+          { t0: 6.45, x: 1560, title: '坚持跑步', sub: '风雪无阻 5 公里', col: '#69f0ae', action: 'run' },
+        ];
+        pods.forEach((pd, idx) => {
+          const p = easeBack(seg(t, pd.t0, pd.t0 + 0.45));
+          if (p <= 0.01) return;
+          ctx.save();
+          ctx.translate(pd.x, 425 + (1 - p) * 40);
+          ctx.globalAlpha = triP * clamp(p);
+
+          // 玻璃科技实验舱底座与发光框
+          const pg = ctx.createLinearGradient(0, -290, 0, 265);
+          pg.addColorStop(0, 'rgba(18, 34, 58, 0.86)'); pg.addColorStop(1, 'rgba(8, 16, 30, 0.92)');
+          ctx.fillStyle = pg;
+          ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 24;
+          ctx.beginPath(); ctx.roundRect(-248, -285, 496, 540, 22); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = pd.col; ctx.lineWidth = 2.6; ctx.stroke();
+
+          // 顶部编号标与项目名
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = pd.col; ctx.font = `900 38px ${SERIF}`;
+          ctx.fillText(pd.title, 0, -230);
+          ctx.fillStyle = '#a8c4e0'; ctx.font = `600 22px ${SANS}`;
+          ctx.fillText(pd.sub, 0, -184);
+
+          // 舱内专属动态道具 + 真实多关节骨骼主角表演！
+          if (pd.action === 'wakeup') {
+            // 极简床垫 + 发光全息 06:00 闹钟脉冲！
+            ctx.fillStyle = '#1f334d'; ctx.beginPath(); ctx.roundRect(-140, 128, 220, 48, 12); ctx.fill();
+            ctx.fillStyle = '#385980'; ctx.beginPath(); ctx.roundRect(-135, 112, 85, 22, 8); ctx.fill();
+            ctx.fillStyle = 'rgba(255, 210, 90, 0.16)'; ctx.beginPath(); ctx.roundRect(75, -108, 130, 62, 12); ctx.fill();
+            ctx.strokeStyle = '#ffd25a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#ffe58f'; ctx.font = `700 32px ${MONO}`; ctx.fillText('06:00', 140, -76);
+            A.drawModernHero(ctx, -20, 175, 1.65, t, { dir: 1, action: 'wakeup', rimCol: 'rgba(255, 216, 110, 0.9)', accentCol: '#ffd25a' });
+          } else if (pd.action === 'read') {
+            // 全息书桌 + 发光摊开书本 + 上升金色知识微粒！
+            ctx.fillStyle = '#1e354d'; ctx.fillRect(-130, 88, 260, 16);
+            ctx.fillStyle = '#152538'; ctx.fillRect(-110, 104, 14, 96); ctx.fillRect(96, 104, 14, 96);
+            ctx.fillStyle = '#fff5d8'; ctx.beginPath(); ctx.moveTo(18, 86); ctx.lineTo(95, 74); ctx.lineTo(105, 86); ctx.lineTo(18, 92); ctx.closePath(); ctx.fill();
+            const bgG = ctx.createRadialGradient(58, 72, 4, 58, 72, 72);
+            bgG.addColorStop(0, 'rgba(92, 225, 230, 0.45)'); bgG.addColorStop(1, 'rgba(92, 225, 230, 0)');
+            ctx.fillStyle = bgG; ctx.beginPath(); ctx.arc(58, 72, 72, 0, Math.PI * 2); ctx.fill();
+            A.drawModernHero(ctx, -38, 198, 1.65, t, { dir: 1, action: 'read', rimCol: 'rgba(92, 225, 230, 0.9)', accentCol: '#5ce1e6' });
+          } else {
+            // 发光跑步机跑道 + 全速冲刺 2-Bone IK 跑者 + 青色破风气流带！
+            ctx.fillStyle = '#182b3e'; ctx.beginPath(); ctx.roundRect(-185, 186, 370, 22, 11); ctx.fill();
+            ctx.strokeStyle = '#69f0ae'; ctx.lineWidth = 3;
+            for (let m = 0; m < 6; m++) {
+              const mx = -160 + (((m * 68 - t * 280) % 340 + 340) % 340);
+              ctx.beginPath(); ctx.moveTo(mx, 197); ctx.lineTo(mx + 26, 197); ctx.stroke();
+            }
+            A.drawModernHero(ctx, -10, 186, 1.65, t, { dir: 1, action: 'run', runSpd: 12.2, rimCol: 'rgba(105, 240, 174, 0.92)', accentCol: '#69f0ae' });
+            V.drawWindSlipstream(ctx, 130, 40, 210, 10, t, 'rgba(105, 240, 174, 0.42)', 2.4);
+          }
+          ctx.restore();
+        });
+
+        // 底部横向「现实变化反馈槽」—— 刺眼平直 0.0% 红线（视觉化“纹丝不动”的挫败感！）
+        const flatIn = easeOut(seg(t, 7.15, 7.85));
+        if (flatIn > 0.01) {
+          ctx.save(); ctx.globalAlpha = triP * flatIn;
+          ctx.fillStyle = 'rgba(22, 16, 26, 0.88)';
+          ctx.strokeStyle = 'rgba(255, 92, 84, 0.65)'; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.roundRect(140, 748, 1640, 118, 16); ctx.fill(); ctx.stroke();
+
+          ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffb4ad'; ctx.font = `700 26px ${SANS}`;
+          ctx.fillText('肉眼可见的生活变化', 185, 807);
+
+          // 彻底平直的冰冷红线
+          ctx.strokeStyle = 'rgba(255, 92, 84, 0.25)'; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(475, 807); ctx.lineTo(1485, 807); ctx.stroke();
+          const lineW = lerp(0, 1010, easeOut(seg(t, 7.25, 8.75)));
+          ctx.strokeStyle = '#ff5c54'; ctx.lineWidth = 6;
+          ctx.shadowColor = '#ff4238'; ctx.shadowBlur = 14;
+          ctx.beginPath(); ctx.moveTo(475, 807); ctx.lineTo(475 + lineW, 807); ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#ff6d66'; ctx.font = `900 44px ${MONO}`;
+          ctx.fillText('0.0% · 纹丝不动', 1740, 807);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+      drawSciFiMotes(t, 0.45, 0.65);
+    }
+
+    // ============ ACT 1 (9.179 - 17.362s): 真 Blender 5.3 光追折射冰块 × 骨骼观察者调控热能 ============
+    function drawAct1(t, plateImg) {
+      ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+      drawSeamlessBlenderPlate(plateImg, 138, 1.0, 0.28);
+
+      const tempVal = lerp(-4.0, -1.0, easeIO(seg(t, L.l03.start, L.l04.end)));
+      const heatP = clamp((tempVal + 4.0) / 4.0); // 0 → 0.75
+
+      // 左侧前景：现代骨骼主角手调全息控温控制台，向中央 3D 光追冰块输入不可见热能脉冲！
+      ctx.save();
+      // 全息控温立柱与发光热能环
+      const conX = 435, conY = 675;
+      ctx.fillStyle = '#111d2e'; ctx.beginPath(); ctx.roundRect(conX - 38, conY, 76, 215, 10); ctx.fill();
+      ctx.strokeStyle = 'rgba(104, 218, 255, 0.55)'; ctx.lineWidth = 2.2; ctx.stroke();
+      const dialCol = heatP > 0.45 ? '#ffb84d' : '#58ccff';
+      ctx.strokeStyle = dialCol; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(conX, conY - 8, 36, -Math.PI, -Math.PI + Math.PI * (0.25 + heatP * 0.75)); ctx.stroke();
+
+      // 从控制台飞向中央光追冰块的不可见热能波纹（直观展示“能量在蓄积，只是还没融化”！）
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let w = 0; w < 4; w++) {
+        const u = (t * 0.85 + w / 4) % 1;
+        const wx = lerp(conX + 42, 860, u);
+        const wy = lerp(conY - 12, 540, u);
+        const a = Math.sin(u * Math.PI) * 0.55;
+        ctx.strokeStyle = `rgba(255, 198, 104, ${a.toFixed(3)})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(wx, wy, 24 + u * 45, -0.7, 0.7); ctx.stroke();
+      }
+      ctx.restore();
+
+      A.drawModernHero(ctx, 295, 892, 2.08, t, {
+        dir: 1, action: 'heat_dial', rimCol: 'rgba(128, 224, 255, 0.90)', accentCol: dialCol,
+      });
+      ctx.restore();
+
+      // 顶部激光温度标尺 (-4℃ → -3℃ → -2℃ → -1℃ → 0℃)
+      const bx0 = 440, bx1 = 1480, by = 92;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(120, 178, 222, 0.28)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(bx0, by); ctx.lineTo(bx1, by); ctx.stroke();
+      const px = lerp(bx0, bx1, heatP);
+      const tg = ctx.createLinearGradient(bx0, by, px, by);
+      tg.addColorStop(0, '#4dc4ff'); tg.addColorStop(1, '#ffc45e');
+      ctx.strokeStyle = tg; ctx.lineWidth = 7;
+      ctx.shadowColor = '#66d2ff'; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.moveTo(bx0, by); ctx.lineTo(px, by); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff5dc'; ctx.beginPath(); ctx.arc(px, by, 10, 0, Math.PI * 2); ctx.fill();
+
+      ['-4℃', '-3℃', '-2℃', '-1℃', '0℃'].forEach((lbl, idx) => {
+        const tx = lerp(bx0, bx1, idx / 4);
+        const lit = (idx - 4) <= tempVal + 0.12;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = lit ? '#e8f7ff' : 'rgba(140, 168, 198, 0.45)';
+        ctx.font = `${lit ? 700 : 500} 26px ${MONO}`;
+        ctx.fillText(lbl, tx, by - 36);
+      });
+      ctx.restore();
+
+      // 右侧竖向「潜能蓄力电容」—— 表面冰未化，内部能量已蓄至 95%！
+      const capX = 1665, capTop = 275, capH = 480;
+      const charge = lerp(0.16, 0.96, easeIO(seg(t, S[1] + 0.3, S[2] - 0.15)));
+      ctx.save();
+      ctx.fillStyle = 'rgba(12, 22, 36, 0.86)';
+      ctx.strokeStyle = 'rgba(116, 214, 255, 0.48)'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.roundRect(capX - 115, capTop - 68, 230, capH + 135, 18); ctx.fill(); ctx.stroke();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8ad6ff'; ctx.font = `700 22px ${SANS}`;
+      ctx.fillText('内部潜能蓄力', capX, capTop - 32);
+
+      ctx.fillStyle = '#07111d'; ctx.beginPath(); ctx.roundRect(capX - 28, capTop + 8, 56, capH - 20, 28); ctx.fill();
+      const fh = (capH - 28) * charge;
+      const cg = ctx.createLinearGradient(0, capTop + capH - 12, 0, capTop + 12);
+      cg.addColorStop(0, '#3aa8ff'); cg.addColorStop(0.6, '#5cf2d6'); cg.addColorStop(1, '#ffd45e');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.roundRect(capX - 24, capTop + capH - 14 - fh, 48, fh, 24); ctx.fill();
+
+      ctx.fillStyle = '#ffe290'; ctx.font = `900 44px ${MONO}`;
+      ctx.fillText(`${Math.round(charge * 100)}%`, capX, capTop + capH + 34);
+      ctx.restore();
+
+      drawSciFiMotes(t, 0.35, 0.55);
+    }
+
+    // ============ ACT 2 (17.362 - 24.680s): 0℃ 临界突破！真 Blender 64 冰晶子弹时间炸裂 + 水面之下能量揭秘 ============
+    function drawAct2(t, plateImg) {
+      const blastT = 17.61;
+      const shakeDur = t >= blastT && t < blastT + 0.42 ? (1 - (t - blastT) / 0.42) : 0;
+      ctx.save();
+      ctx.translate(Math.sin(t * 92) * 11 * shakeDur, Math.cos(t * 78) * 8 * shakeDur);
+
+      ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+      drawSeamlessBlenderPlate(plateImg, 138, 1.0, 0.42);
+
+      // 0℃ 炸裂瞬间：双环金青超级冲击波 + 叉状冰晶电弧 + 宽银幕电影金眩光！
+      const blastP = seg(t, blastT, blastT + 1.35);
+      V.drawShockwaveBurst(ctx, 960, 540, blastP, '255, 206, 98', '132, 232, 255', 26, 520);
+      if (t >= blastT && t < blastT + 0.52) {
+        const ba = Math.sin(seg(t, blastT, blastT + 0.52) * Math.PI);
+        V.drawLightningBolt(ctx, 960, 540, 420, 260, 31, ba * 0.9);
+        V.drawLightningBolt(ctx, 960, 540, 1520, 290, 57, ba * 0.9);
+      }
+      V.drawLensFlare(ctx, 960, 540, W * 0.5, H * 0.45, '255, 214, 128', clamp(1.1 - blastP * 0.65));
+
+      // 顶部满格金光「0℃ · 临界突破」激光条
+      ctx.save();
+      ctx.strokeStyle = '#ffd25a'; ctx.lineWidth = 7; ctx.shadowColor = '#ffb838'; ctx.shadowBlur = 18;
+      ctx.beginPath(); ctx.moveTo(440, 92); ctx.lineTo(1480, 92); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff5dc'; ctx.beginPath(); ctx.arc(1480, 92, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffe082'; ctx.font = `900 32px ${SERIF}`;
+      ctx.fillText('0℃ · 潜能临界点轰然突破', 960, 52);
+      ctx.restore();
+
+      // 20.88s 配合“过去所有的蓄力没有白费，只是全在水面之下”：浮现水面波光 + 底部奔涌上升的金脉能量流 + 欢呼主角！
+      const waterIn = easeOut(seg(t, L.l06.start - 0.1, L.l06.start + 0.85));
+      if (waterIn > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = waterIn;
+        const wy = 695;
+        // 发光全息水面水平线
+        const wg = ctx.createLinearGradient(0, wy, 0, H);
+        wg.addColorStop(0, 'rgba(62, 198, 224, 0.24)'); wg.addColorStop(1, 'rgba(8, 28, 46, 0.62)');
+        ctx.fillStyle = wg; ctx.fillRect(0, wy, W, H - wy);
+        ctx.strokeStyle = 'rgba(130, 236, 255, 0.72)'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 24) {
+          const y = wy + Math.sin(x * 0.015 + t * 4.2) * 6;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // 水面之下向上汇聚的金脉能量柱（直冲金核！）
+        ctx.globalCompositeOperation = 'lighter';
+        for (let v = 0; v < 9; v++) {
+          const vx = 540 + v * 105;
+          const u = (t * 0.9 + v * 0.19) % 1;
+          const gy = lerp(H - 20, wy - 140, u);
+          ctx.fillStyle = `rgba(255, 212, 110, ${(Math.sin(u * Math.PI) * 0.75).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(vx + Math.sin(u * 5 + v) * 22, gy, 5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+
+        // 水下标签
+        ctx.fillStyle = 'rgba(10, 28, 42, 0.82)'; ctx.strokeStyle = 'rgba(130, 236, 255, 0.55)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(1420, 738, 370, 68, 14); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#9ceeff'; ctx.font = `700 26px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('水面之下 · 潜能蓄力平台', 1605, 772);
+
+        // 左前景主角双臂高扬见证突破！
+        A.drawModernHero(ctx, 295, 892, 2.08, t, {
+          dir: 1, action: 'conduct', rimCol: 'rgba(255, 224, 128, 0.95)', accentCol: '#ffd25a',
+        });
+        ctx.restore();
+      }
+
+      drawSciFiMotes(t, 0.85, 0.82);
+      ctx.restore();
+    }
+
+    // ============ ACT 3 (24.680 - 33.964s): 真 Blender 55 根拉丝金柱 37.78× × 飞驰奔跑主角 vs -1% 坠落 ============
+    function drawAct3(t, plateImg) {
+      ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+      drawSeamlessBlenderPlate(plateImg, 138, 1.0, 0.34);
+
+      const pUp = easeIO(seg(t, L.l07.start + 0.4, L.l08.end - 0.1));
+      const curVal = Math.pow(1.01, pUp * 365);
+      const valStr = curVal >= 37.3 ? '37.78×' : `${curVal.toFixed(2)}×`;
+
+      // 沿 3D 黄金柱群指数阶梯一路冲刺跃升的 2-Bone IK 金边跑者（让冰冷数据活成热血画面！）
+      const runU = easeIO(seg(t, S[3] + 0.4, L.l08.end + 0.5));
+      const rx = lerp(540, 1525, runU);
+      // 精准贴合 Blender 55 根金柱顶面的指数爬坡弧线！
+      const ry = lerp(748, 355, Math.pow(runU, 2.05));
+      ctx.save();
+      // 跑者脚下炽烈金色彗星轨迹光带
+      V.drawWindSlipstream(ctx, rx + 24, ry - 45, 340, 14, t, 'rgba(255, 214, 108, 0.58)', 4.2);
+      V.drawWindSlipstream(ctx, rx - 10, ry - 10, 260, 10, t + 1.1, 'rgba(130, 232, 255, 0.42)', 2.6);
+      A.drawModernHero(ctx, rx, ry, 1.38, t, {
+        dir: 1, action: 'run', runSpd: 13.8,
+        jacketTop: '#3e6e9c', jacketBot: '#1b3552',
+        rimCol: 'rgba(255, 224, 128, 0.98)', accentCol: '#ffd25a',
+      });
+      // 抵达 37.78× 巅峰绽放金色冲击波与闪耀星芒！
+      V.drawShockwaveBurst(ctx, 1525, 265, seg(t, L.l08.end - 0.25, L.l08.end + 0.9), '255, 212, 102', '255, 248, 210', 18, 175);
+      ctx.restore();
+
+      // 左上暗黑留白区：超震撼动态复利计数 37.78×
+      const a3 = easeOut(seg(t, S[3] + 0.15, S[3] + 0.75));
+      ctx.save(); ctx.globalAlpha = a3;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#8ad6ff'; ctx.font = `700 24px ${MONO}`;
+      ctx.fillText('1.01^365  ·  COMPOUND EFFECT', 112, 155);
+
+      ctx.fillStyle = '#ffd56b'; ctx.font = `900 108px ${MONO}`;
+      ctx.shadowColor = 'rgba(255, 190, 64, 0.45)'; ctx.shadowBlur = 24;
+      ctx.fillText(valStr, 108, 258);
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#fff3d6'; ctx.font = `700 30px ${SANS}`;
+      ctx.fillText('每天进步 +1% · 一年后暴涨 37.78 倍', 112, 342);
+
+      // 30.72s 对比亮起：每天退步 -1% → 0.03× 暗红警示 + 疲惫下垂小人剪影！
+      const aLow = easeOut(seg(t, L.l09.start - 0.1, L.l09.start + 0.55));
+      if (aLow > 0.01) {
+        ctx.globalAlpha = a3 * aLow;
+        ctx.fillStyle = 'rgba(42, 14, 18, 0.78)';
+        ctx.strokeStyle = 'rgba(255, 92, 82, 0.65)'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.roundRect(108, 415, 515, 218, 18); ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = '#ff6b62'; ctx.font = `900 66px ${MONO}`;
+        ctx.fillText('0.03×', 142, 488);
+        ctx.fillStyle = '#ffccc7'; ctx.font = `700 26px ${SANS}`;
+        ctx.fillText('0.99^365 · 每天退步 -1%', 142, 550);
+        ctx.fillStyle = '#ff8a82'; ctx.font = `600 24px ${SANS}`;
+        ctx.fillText('一年后几乎归零', 142, 592);
+
+        A.drawModernHero(ctx, 535, 610, 1.32, t, {
+          dir: 1, action: 'slump',
+          jacketTop: '#4a2228', jacketBot: '#241014',
+          rimCol: 'rgba(255, 98, 92, 0.82)', accentCol: '#ff5c54',
+        });
+      }
+      ctx.restore();
+
+      drawSciFiMotes(t, 0.88, 0.75);
+    }
+
+    // ============ ACT 4 (33.964 - 48.004s): 4重黄金系统巨环 × 架构师 → 0.8s 静音黑场 → 真 3D 鎏金《原 子 习 惯》！ ============
+    function drawAct4(t, plateImg) {
+      const f24 = t * 24;
+      ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+
+      // 4B 静音黑场期 (43.0s - 43.83s, f 1032..1051): 极致纯粹电影暗幕屏息！
+      if (f24 >= 1032 && f24 < 1052) return;
+
+      // 4C 压轴真 Blender 3D 挤压倒角鎏金雕塑《原 子 习 惯》(f >= 1052, t >= 43.83s)
+      if (f24 >= 1052) {
+        drawSeamlessBlenderPlate(plateImg, 138, 1.0, 0.36);
+        const finP = easeOut(seg(t, 44.0, 46.2));
+        // 横扫过 3D 鎏金雕塑的电影宽银幕高光炫光 + 闪烁金星！
+        const flareX = lerp(420, 1520, easeIO(seg(t, 44.1, 47.4)));
+        V.drawLensFlare(ctx, flareX, 495, W * 0.5, H * 0.5, '255, 214, 122', 0.65 * finP);
+        V.drawSparkleStar(ctx, 575, 445, 18 * finP * (0.5 + 0.5 * Math.sin(t * 4)), 'rgba(255, 245, 200, 0.92)', t);
+        V.drawSparkleStar(ctx, 1345, 468, 15 * finP * (0.5 + 0.5 * Math.cos(t * 3.6)), 'rgba(255, 232, 165, 0.9)', -t);
+
+        const subA = easeOut(seg(t, 44.6, 45.6));
+        ctx.save(); ctx.globalAlpha = subA;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#9cd8ff'; ctx.font = `700 32px ${SERIF}`;
+        ctx.fillText('每天 1% · 重塑你的底层系统', W / 2, 955);
+        ctx.restore();
+        drawSciFiMotes(t, 0.92, 0.58);
+        return;
+      }
+
+      // 4A (33.96 - 42.99s): 真 Blender 4 重黄金陀飞轮系统 + 左侧习惯架构师 + 四大黄金法则胶囊 + 压轴金句！
+      const fadeEnd = 1 - seg(f24, 1020, 1032);
+      ctx.save();
+      ctx.globalAlpha = fadeEnd;
+      drawSeamlessBlenderPlate(plateImg, 138, 1.0, 0.34);
+
+      // 左前景习惯架构师展开双臂驱动黄金系统巨环！
+      A.drawModernHero(ctx, 290, 892, 2.08, t, {
+        dir: 1, action: 'conduct',
+        jacketTop: '#335980', jacketBot: '#16283e',
+        rimCol: 'rgba(255, 218, 118, 0.95)', accentCol: '#ffd25a',
+      });
+
+      // 四大习惯设计法则胶囊沿顶部优雅逐一点亮（带金光冲击微环！）
+      const pills = [
+        { t0: 34.4, n: '01', txt: '显而易见' },
+        { t0: 35.2, n: '02', txt: '有吸引力' },
+        { t0: 36.0, n: '03', txt: '简便易行' },
+        { t0: 36.8, n: '04', txt: '令人愉悦' },
+      ];
+      pills.forEach((pl, i) => {
+        const p = easeBack(seg(t, pl.t0, pl.t0 + 0.45));
+        if (p <= 0.01) return;
+        const px = 375 + i * 390, py = 104 + (1 - p) * 20;
+        ctx.save(); ctx.globalAlpha = fadeEnd * clamp(p);
+        ctx.fillStyle = 'rgba(14, 22, 34, 0.88)';
+        ctx.strokeStyle = '#ffd25a'; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.roundRect(px - 146, py - 34, 292, 68, 34); ctx.fill(); ctx.stroke();
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffd25a'; ctx.font = `700 24px ${MONO}`; ctx.fillText(pl.n, px - 86, py);
+        ctx.fillStyle = '#fff5dc'; ctx.font = `700 28px ${SANS}`; ctx.fillText(pl.txt, px + 20, py);
+        ctx.restore();
+        V.drawShockwaveBurst(ctx, px, py, seg(t, pl.t0 + 0.1, pl.t0 + 0.7), '255, 212, 102', '255, 245, 200', 8, 65);
+      });
+
+      // 38.63s 核心金句大字浮现（右侧开阔暗空，绝不撞陀飞轮中心！）
+      const q1 = easeOut(seg(t, L.l11.start, L.l11.start + 0.85));
+      const q2 = easeOut(seg(t, L.l11.start + 1.55, L.l11.start + 2.4));
+      if (q1 > 0.01) {
+        ctx.save();
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(3, 5, 12, 0.95)'; ctx.shadowBlur = 24;
+        ctx.globalAlpha = fadeEnd * q1;
+        ctx.fillStyle = '#edf4ff'; ctx.font = `900 46px ${SERIF}`;
+        ctx.fillText('你不会上升到目标的高度，', 1815, 725 + (1 - q1) * 18);
+        if (q2 > 0.01) {
+          ctx.globalAlpha = fadeEnd * q2;
+          ctx.fillStyle = '#ffd56b'; ctx.font = `900 50px ${SERIF}`;
+          ctx.fillText('你只会坠落到系统的水平。', 1815, 798 + (1 - q2) * 18);
+        }
+        ctx.restore();
+      }
+      drawSciFiMotes(t, 0.90, 0.72);
+      ctx.restore();
+    }
+
+    // ============ 电影底部安全字幕（终章金句 38.5s、43s 黑场与 3D 终幕自动隐藏，绝不复读！） ============
+    function drawSubtitle(t) {
+      if (t >= L.l11.start - 0.12) return;
+      const ln = tl.lines.find((x) => t >= x.start - 0.05 && t <= x.end + 0.14);
+      if (!ln) return;
+      const a = Math.min(easeOut(seg(t, ln.start - 0.05, ln.start + 0.18)), 1 - seg(t, ln.end - 0.05, ln.end + 0.14));
+      if (a <= 0.01) return;
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.font = `600 34px ${SANS}`;
+      const tw = ctx.measureText(ln.text).width;
+      const bw = Math.min(W - 220, tw + 88);
+      const bh = 66, y = H - 68;
+      ctx.fillStyle = 'rgba(7, 13, 24, 0.84)';
+      ctx.strokeStyle = 'rgba(255, 212, 118, 0.45)'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.roundRect((W - bw) / 2, y - bh / 2, bw, bh, 20); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff9ec'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ln.text, W / 2, y + 1);
+      ctx.restore();
+    }
+
+    const starts = [S[0], S[1], S[2], S[3], S[4]];
+
+    window.renderFrame = async (t) => {
+      // 确定当前所处幕次并按需异步预取对应 Blender 5.3 光追底图（仅 Act 1..4 需要）
+      let idx = 0;
+      for (let i = starts.length - 1; i >= 0; i--) { if (t >= starts[i]) { idx = i; break; } }
+      const plateImg = idx >= 1 ? await loadBlenderFrame(t * 24) : null;
+      const prevPlate = (idx >= 2 && t < starts[idx] + 0.38) ? plateImg : null;
+
+      ctx.save();
+      ctx.clearRect(0, 0, W, H);
+      const runAct = (i, img) => {
+        if (i === 0) drawAct0(t);
+        else if (i === 1) drawAct1(t, img);
+        else if (i === 2) drawAct2(t, img);
+        else if (i === 3) drawAct3(t, img);
+        else drawAct4(t, img);
+      };
+
+      if (idx > 0 && t < starts[idx] + 0.36 && idx !== 2) {
+        // Act 1→2 的 0℃ 爆破需要硬切瞬爆，其余幕次柔滑叠化！
+        const tp = easeIO((t - starts[idx]) / 0.36);
+        runAct(idx - 1, prevPlate || plateImg);
+        ctx.save(); ctx.globalAlpha = tp; runAct(idx, plateImg); ctx.restore();
+      } else {
+        runAct(idx, plateImg);
+      }
+
+      // 静音黑场外叠细微胶片颗粒与暗角
+      if (!(t * 24 >= 1032 && t * 24 < 1052)) {
+        ctx.fillStyle = grainPat; ctx.fillRect(0, 0, W, H);
+        const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.34, W * 0.5, H * 0.5, W * 0.64);
+        vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(2, 4, 10, 0.42)');
+        ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
+      }
+
+      drawSubtitle(t);
+      ctx.restore();
+    };
+
+    await window.renderFrame(0);
+    window.__BOOK_READY = true;
+  } catch (err) {
+    window.__BOOK_ERR = String(err && err.stack || err);
+    console.error(err);
+  }
+})();
+</script>
+</body>
+</html>
