@@ -1,6 +1,14 @@
 ---
 name: book-cinema
-description: 一本书转电影感纯代码多关节骨骼动画视频（零 AI 视频积分、零 npm 依赖）。用户输入任意书名、书籍段落、读书笔记或 PDF/TXT/EPUB 文档时触发，自动按题材路由四大差异化风格（青绿宋画国风 / 暗黑科幻 3D / 星海童话绘本 / Vox 瑞士职场物理），完成短句脚本拆解、Edge-TTS 播客级配音配乐、多关节骨骼与电影特效 HTML5 动画编写、关键帧质检与 1080p 防闪烁 MP4 直出。
+version: "1.0.0"
+display_name: "一本书变电影感骨骼动画"
+display_name_en: "BookCinema"
+description: "一本书转电影感纯代码多关节骨骼动画视频（零 AI 视频积分、零 npm 依赖）。用户输入任意书名、书籍段落、读书笔记或 PDF/TXT/EPUB 文档时触发，自动按题材路由四大差异化风格（青绿宋画国风 / 暗黑科幻 3D / 星海童话绘本 / Vox 瑞士职场物理），完成短句脚本拆解、Edge-TTS 播客级配音配乐、多关节骨骼与电影特效 HTML5 动画编写、关键帧质检与 1080p 防闪烁 MP4 直出。"
+description_zh: "给一个书名、读书笔记或 PDF/TXT，零 AI 视频积分、零 npm 依赖，自动匹配 4 大电影级艺术风格与多关节骨骼特效引擎，一键输出 1080p 播客配音防闪烁动画短片。"
+description_en: "Turn any book title, reading notes, or PDF/TXT into a 1080p articulated skeletal animated short film across 4 cinematic visual styles with 0 AI video credits and 0 npm installs."
+license: MIT
+homepage: https://github.com/magicjacky/book-cinema
+visibility: "public"
 ---
 
 # book-cinema：一本书直出电影感纯代码骨骼动画
