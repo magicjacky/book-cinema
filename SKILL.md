@@ -56,7 +56,7 @@ python -X utf8 "<SKILL_DIR>/engine/build_audio.py" "<proj>/script.json"
 产物：`<proj>/final_mix.m4a`（48 kHz 立体声 AAC，含风格配乐、自动人声闪避与物理转场音效）与 `<proj>/timeline.json`（含精确 `scene_starts` 和每句 `start/end`）。
 
 ### Step 3：编写定制骨骼动画 `scene.html`
-- **高效阅读提示**：直接完整阅读精简手册 `references/style_guide.md`（不到 60 行）即可掌握全部骨骼与特效 API，**不要分片逐行通读上千行的 `references/templates/ref_*.html`**（仅在需要查特定道具画法时按需局部参考），以节省轮次、一次写出完整定制 `scene.html`。
+- **高效阅读提示**：直接完整阅读精简手册 `references/style_guide.md`（不到 60 行）即可掌握全部骨骼与特效 API，**不要分片逐行通读上千行的 `templates/ref_*.html`**（仅在需要查特定道具画法时按需局部参考），以节省轮次、一次写出完整定制 `scene.html`。
 - 在 `<proj>/scene.html` 中按以下**强制接口契约**编写：
   1. 用 `<script src="/skill/engine/kurz_rig.js"></script>`、`<script src="/skill/engine/vfx_kit.js"></script>` 与对应风格骨骼库引入引擎（`render_cinema.mjs` 自动挂载 `/skill/` 虚拟根，无需拷贝引擎文件）。
   2. 通过 `const tl = await (await fetch('./timeline.json')).json();` 加载精准时间轴，按 `tl.aspect === '9:16'` 自动设定 `W=1080, H=1920` 或 `W=1920, H=1080`。

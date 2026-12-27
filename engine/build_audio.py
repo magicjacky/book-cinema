@@ -13,7 +13,7 @@ import edge_tts
 
 SR = 44100
 SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BGM_DIR = os.path.join(SKILL_ROOT, 'assets', 'bgm')
+BGM_DIR = os.path.join(SKILL_ROOT, 'bgm')
 
 def ffprobe_dur(path):
     out = subprocess.check_output([
