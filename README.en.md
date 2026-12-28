@@ -1,6 +1,6 @@
 # BookCinema · Turn Any Book into Articulated Animated Films
 
-> Feed a book title, reading notes, or PDF/TXT — **0 AI video credits, 0 gacha, 0 npm installs** — and generate a complete **1080p 30fps MP4 animated short film** powered by analytical 2-Bone IK skeletal rigs, cinema VFX, Edge-TTS narration with podcast EQ, and ducked instrumental BGM.
+> Feed a book title, reading notes, or PDF/TXT — **0 AI video credits, 0 gacha, 0 npm installs** — and generate a complete **32–55s 1080p 30fps MP4 animated short film** powered by analytical 2-Bone IK skeletal rigs, cinema VFX, Edge-TTS narration, and ducked instrumental BGM.
 
 ![Song-Dynasty Blue-Green Guofeng Articulated Animation](docs/preview_litchi.jpg)
 
@@ -16,14 +16,19 @@
 Download `book-cinema-workbuddy.zip` from **[Releases](https://github.com/magicjacky/book-cinema/releases)** or ask WorkBuddy:
 
 ```text
-Please install the GitHub skill magicjacky/book-cinema and install any missing Python dependencies from requirements.txt.
+Please install the GitHub skill magicjacky/book-cinema and run engine/check_env.py --probe-browser to install any missing Python dependencies from requirements.txt.
 ```
 
-## Requirements
+## Requirements & Zero-npm Setup
 
-- Node.js 22+ (zero npm dependencies, uses built-in WebSocket + Chrome/Edge CDP)
-- FFmpeg / FFprobe in PATH
-- Python 3.10+ (`pip install -r requirements.txt`)
+Run the built-in preflight checker:
+```bash
+python -X utf8 engine/check_env.py --probe-browser
+```
+
+- **Python 3.10+ & FFmpeg (Zero-npm)**: `python -m pip install -r requirements.txt` includes `imageio-ffmpeg`, which bundles a static `ffmpeg` binary automatically (or install system `ffmpeg` via `winget` / `brew` / `apt` or set `FFMPEG_PATH`). Do **not** run `npm install`.
+- **Node.js 22+**: Uses built-in `WebSocket` + Chrome/Chromium/Edge CDP with automatic GPU → SwiftShader → legacy headless fallback.
+- **Browser**: System Chrome, Edge, or Playwright Chromium (`python -m pip install playwright && python -m playwright install chromium`, or set `CHROME_PATH`).
 
 ## License
 

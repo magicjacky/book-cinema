@@ -8,16 +8,16 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-sc@5/900.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/space-grotesk@5/700.css">
 <style>html,body{margin:0;background:#F4EFE6;overflow:hidden}</style>
-<script src="../engine/kurz_rig.js"></script>
-<script src="../engine/vfx_kit.js"></script>
-<script src="../engine/office_rig.js"></script>
+<script src="/skill/engine/kurz_rig.js"></script>
+<script src="/skill/engine/vfx_kit.js"></script>
+<script src="/skill/engine/office_rig.js"></script>
 </head>
 <body>
 <canvas id="stage"></canvas>
 <script>
 (async () => {
   try {
-    const tlRes = await fetch('/自研四风格标杆/audio/04-pyramid/timeline.json');
+    const tlRes = await fetch('./timeline.json');
     const tl = await tlRes.json();
     const W = 1080, H = 1920;
     const S = tl.scene_starts;

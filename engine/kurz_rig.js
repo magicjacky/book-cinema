@@ -24,6 +24,18 @@ window.KurzRig = (() => {
   }
 
   function solve2BoneIK(ax, ay, bx, by, L1, L2, bendDir = -1) {
+    if (![ax, ay, bx, by, L1, L2, bendDir].every(Number.isFinite)) {
+      const safe = { jx: Number.isFinite(ax) ? ax : 0, jy: Number.isFinite(ay) ? ay : 0, ex: Number.isFinite(bx) ? bx : 0, ey: Number.isFinite(by) ? by : 0 };
+      Object.defineProperties(safe, {
+        0: { value: safe.jx, enumerable: false },
+        1: { value: safe.jy, enumerable: false },
+        2: { value: safe.ex, enumerable: false },
+        3: { value: safe.ey, enumerable: false },
+        length: { value: 4, enumerable: false },
+        [Symbol.iterator]: { value: function* () { yield this.jx; yield this.jy; yield this.ex; yield this.ey; }, enumerable: false },
+      });
+      return safe;
+    }
     const dx = bx - ax, dy = by - ay;
     const rawD = Math.hypot(dx, dy);
     const d = clamp(rawD, Math.abs(L1 - L2) + 0.001, L1 + L2 - 0.001);
@@ -35,10 +47,20 @@ window.KurzRig = (() => {
     const jy = ay + Math.sin(jointAng) * L1;
     const ex = rawD > L1 + L2 ? ax + (dx / rawD) * (L1 + L2) : bx;
     const ey = rawD > L1 + L2 ? ay + (dy / rawD) * (L1 + L2) : by;
-    return { jx, jy, ex, ey };
+    const res = { jx, jy, ex, ey };
+    Object.defineProperties(res, {
+      0: { value: jx, enumerable: false },
+      1: { value: jy, enumerable: false },
+      2: { value: ex, enumerable: false },
+      3: { value: ey, enumerable: false },
+      length: { value: 4, enumerable: false },
+      [Symbol.iterator]: { value: function* () { yield this.jx; yield this.jy; yield this.ex; yield this.ey; }, enumerable: false },
+    });
+    return res;
   }
 
   function drawTaperedLimb(ctx, x0, y0, x1, y1, r0, r1, colA, colB) {
+    if (![x0, y0, x1, y1, r0, r1].every(Number.isFinite)) return;
     const dx = x1 - x0, dy = y1 - y0;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len, ny = dx / len;
